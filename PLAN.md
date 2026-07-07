@@ -10,7 +10,7 @@ Docs and config only.
 - [x] `CLAUDE.md`, `DESIGN.md`, `PLAN.md`, `README.md`
 - [x] `config/naming-convention.md`, `config/metadata-schema.md`, `config/folder-names.md`
 - [x] `docs/setup-checklist.md`, `docs/deploy-runbook.md`, `docs/backfill-runbook.md`, `docs/testing-plan.md`
-- [ ] Public GitHub repo created and pushed
+- [x] Public GitHub repo created and pushed
 
 ## Milestone 1 — Deploy the Filing Cabinet folder structure
 
