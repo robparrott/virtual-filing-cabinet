@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Your HomeWorks Direct Order Confirmation #HWD-55214</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; background: #f2f2f2; margin: 0; padding: 24px; }
+  .email { max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #ddd; }
+  .header { background: #1b6f5c; color: #ffffff; padding: 20px; }
+  .header h1 { margin: 0; font-size: 20px; }
+  .body { padding: 24px; color: #222; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  td, th { text-align: left; padding: 8px 4px; border-bottom: 1px solid #eee; }
+  .total-row td { font-weight: bold; border-top: 2px solid #1b6f5c; }
+  .footer { padding: 16px 24px; font-size: 12px; color: #888; }
+</style>
+</head>
+<body>
+  <div class="email">
+    <div class="header">
+      <h1>HomeWorks Direct</h1>
+      <div>Order Confirmation</div>
+    </div>
+    <div class="body">
+      <p><strong>From:</strong> billing@homeworksdirect.example<br>
+         <strong>Subject:</strong> Your HomeWorks Direct Order Confirmation #HWD-55214</p>
+
+      <p>Order #HWD-55214<br>
+         Order Date: 2026-05-30</p>
+
+      <table>
+        <tr><th>Item</th><th>Model</th><th>Serial Number</th><th>Qty</th><th>Price</th></tr>
+        <tr>
+          <td>AquaPure Countertop Water Filter</td>
+          <td>AP-CTF-200</td>
+          <td>AQP200-2026-118825</td>
+          <td>1</td>
+          <td>$129.00</td>
+        </tr>
+        <tr><td colspan="4">Shipping (Free Shipping)</td><td>$0.00</td></tr>
+        <tr><td colspan="4">Tax</td><td>$9.03</td></tr>
+        <tr class="total-row"><td colspan="4">Total</td><td>$138.03</td></tr>
+      </table>
+
+      <p>Ships to: [Address on file]</p>
+      <p>Thank you for your order!</p>
+    </div>
+    <div class="footer">
+      HomeWorks Direct &middot; 7 Fixture Row, Pipeline, ST 00003 &middot;
+      This is a fictional test invoice, not a real transaction.
+    </div>
+  </div>
+</body>
+</html>

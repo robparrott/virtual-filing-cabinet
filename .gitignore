@@ -1,0 +1,20 @@
+# Secrets / environment-specific — never commit
+apps-script/.clasp.json
+.clasprc.json
+*.local.json
+.env
+.env.*
+
+# Per-instance deploy state (scriptId bindings) — local only, one per Filing
+# Cabinet instance deployed from this checkout, never shared/committed
+.deploy-state/
+
+# Test harness scratch space (downloaded files for verification, deleted after each run)
+test/.tmp/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# OS
+.DS_Store

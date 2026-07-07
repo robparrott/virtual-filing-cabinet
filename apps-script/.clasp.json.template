@@ -1,0 +1,5 @@
+{
+  "_comment": "Copy this file to .clasp.json (gitignored) and fill in your own scriptId after running `clasp create` per docs/setup-checklist.md. Never commit the real .clasp.json. Note: the real appsscript.json manifest lives in src/ (rootDir), not at this top level — clasp reads/pushes it from there.",
+  "scriptId": "<YOUR_SCRIPT_ID>",
+  "rootDir": "src"
+}

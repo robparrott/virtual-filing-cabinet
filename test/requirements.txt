@@ -1,0 +1,5 @@
+# For test/generate-test-data.py only — not needed to run the pipeline itself.
+# pip install -r test/requirements.txt (ideally in a venv)
+reportlab
+python-docx
+Pillow

@@ -1,0 +1,50 @@
+{
+  "$comment": "Source of truth for filing taxonomy. Edit freely — no secrets or real names here. Placeholders like <FAMILY_MEMBER_1> should be replaced with real values only in a local, gitignored override if you don't want family member names in a public repo, or directly if you're comfortable with first names being public.",
+  "categories": [
+    {
+      "name": "Tax",
+      "subcategories": []
+    },
+    {
+      "name": "Financial-Investment",
+      "subcategories": ["Brokerage", "Retirement", "Banking"]
+    },
+    {
+      "name": "Health-Medical",
+      "subcategories": []
+    },
+    {
+      "name": "Insurance",
+      "subcategories": ["Auto", "Home", "Health", "Life", "Umbrella"]
+    },
+    {
+      "name": "Legal",
+      "subcategories": []
+    },
+    {
+      "name": "Property-Household",
+      "subcategories": []
+    },
+    {
+      "name": "Education",
+      "subcategories": []
+    },
+    {
+      "name": "Provider-Correspondence",
+      "subcategories": []
+    },
+    {
+      "name": "Household-Admin-Utilities",
+      "subcategories": []
+    }
+  ],
+  "personsAndObjects": [
+    "<FAMILY_MEMBER_1>",
+    "<FAMILY_MEMBER_2>",
+    "<FAMILY_MEMBER_3>",
+    "<FAMILY_MEMBER_4>",
+    "Joint-Household",
+    "House",
+    "Car - <Make/Model>"
+  ]
+}
