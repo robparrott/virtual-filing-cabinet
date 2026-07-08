@@ -14,6 +14,7 @@ While a document is being processed, a matching `.yaml` file (same basename, `.y
 | `ingested_at` | `MetadataExtractor.gs` | ISO 8601 timestamp |
 | `ocr_method` | `OcrValidation.gs` | `embedded` \| `drive-ocr` \| `none` |
 | `text_layer_present` | `OcrValidation.gs` | boolean |
+| `format_converted` | `OcrValidation.gs` | boolean — true if the source wasn't already a PDF (Word doc, HTML, image) and was auto-converted |
 | `category` | `GeminiClassifier.gs` | Must match `config/taxonomy.json` |
 | `subcategory` | `GeminiClassifier.gs` | Optional; must match taxonomy if present |
 | `person_object` | `GeminiClassifier.gs` | Must match `config/taxonomy.json` |

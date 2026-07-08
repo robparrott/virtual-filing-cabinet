@@ -27,6 +27,10 @@
 4. **Set Script Properties** — in the Apps Script editor: Project Settings → Script Properties. Use the folder IDs `bin/deploy.sh` printed at the end of its run:
    - `INBOX_FOLDER_ID`
    - `OUTBOX_FOLDER_ID`
+   - `REVIEW_NO_TEXT_LAYER_FOLDER_ID`
+   - `REVIEW_CORRUPT_FILE_FOLDER_ID`
+   - `ARCHIVE_ORIGINAL_FOLDER_ID`
+   - `ARCHIVE_PDFS_FOLDER_ID`
 
    **Never** set these via `clasp`, and never write real values into any committed file — see the Sensitive Data Boundary in [CLAUDE.md](../CLAUDE.md).
 
@@ -42,5 +46,5 @@ These apply once the pipeline described in [DESIGN.md](../DESIGN.md) grows past 
 
 - **Note where your scanner's cloud service actually deposits files.** Vendor cloud-scan services choose their own Drive destination — don't try to redirect it. Record that folder's ID; it becomes a `SourceAggregator` input.
 - **Create the Gmail label** `ToFile` (and a reserved `ToFile/Processed` sublabel for future auto-forwarding).
-- **Confirm the GCP project backing your Apps Script project**, enable the Drive Advanced Service and Apps Script API. Do not enable Document AI or Vision API — see [DESIGN.md](../DESIGN.md) principles on avoiding premium services.
+- **Confirm the GCP project backing your Apps Script project**, and enable the **Google Drive API** for it (Cloud Console → APIs & Services → Library) — this is the one remaining manual step; the Apps Script-side "Drive" Advanced Service binding itself is declared in `apps-script/src/appsscript.json`'s `enabledAdvancedServices` and pushed automatically by `bin/deploy.sh`, so it no longer needs a manual editor toggle. Do not enable Document AI or Vision API — see [DESIGN.md](../DESIGN.md) principles on avoiding premium services.
 - **Get a Gemini API key** from Google AI Studio (free tier); store it in Apps Script Script Properties, never in a committed file — see the Sensitive Data Boundary in [CLAUDE.md](../CLAUDE.md).

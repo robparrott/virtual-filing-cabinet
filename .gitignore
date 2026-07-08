@@ -12,6 +12,9 @@ apps-script/.clasp.json
 # Test harness scratch space (downloaded files for verification, deleted after each run)
 test/.tmp/
 
+# Python venv for test/ tooling (generate-test-data.py, run-tests.sh's pypdf check)
+test/venv/
+
 # Node
 node_modules/
 npm-debug.log*

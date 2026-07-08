@@ -38,7 +38,7 @@ Runs: bin/deploy.sh -> test/run-tests.sh -> bin/undeploy.sh, always tearing
 down (even on failure), and prints the test result.
 
   instance-name   defaults to TEST_FILING_CABINET_<epoch seconds>
-  scenario        passed through to test/run-tests.sh (default inbox-to-outbox)
+  scenario        passed through to test/run-tests.sh (default: all)
   -y/--yes        skip deploy/undeploy confirmation prompts (needed for any
                   unattended/CI use)
 
@@ -59,7 +59,7 @@ for arg in "$@"; do
 done
 
 NAME="${ARGS[0]:-TEST_FILING_CABINET_$(date +%s)}"
-SCENARIO="${ARGS[1]:-inbox-to-outbox}"
+SCENARIO="${ARGS[1]:-all}"
 YES_FLAG=()
 [ "$ASSUME_YES" = true ] && YES_FLAG=(-y)
 

@@ -19,6 +19,15 @@ require_cmd() {
   fi
 }
 
+# gws() wrapper — the gws CLI's keyring backend prints a noisy "Using
+# keyring backend: keyring" line to stderr on every single invocation;
+# filter just that line so deploy/undeploy/test output stays readable.
+# Stdout and the real exit code both pass through untouched — this only
+# touches stderr.
+gws() {
+  command gws "$@" 2> >(grep -v '^Using keyring backend:' >&2)
+}
+
 # setup_gws_auth — opportunistic, not required. gws supports several auth
 # backends of its own (gws auth login/setup, a credentials file, or a
 # gcloud-minted token) and does not need gcloud at all if one of those is

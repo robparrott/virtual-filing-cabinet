@@ -339,6 +339,20 @@ def make_corrupt_variant(good_name, corrupt_name):
     print("wrote", path(corrupt_name), f"({len(data)} -> {len(corrupted)} bytes)")
 
 
+# HTML gets its own, more aggressive corruption: truncate+garbage-tail (like
+# the other formats) isn't enough to break it, because HTML is plain text —
+# Google's HTML-to-Doc converter parses whatever tag soup survives and still
+# recovers real words from the untouched 55% prefix. Replacing the entire
+# file with random bytes guarantees there's no coherent text left to recover.
+def make_corrupt_html_variant(good_name, corrupt_name):
+    good_path = path(good_name)
+    size = os.path.getsize(good_path)
+    garbage = bytes(random.randint(0, 255) for _ in range(size))
+    with open(path(corrupt_name), "wb") as f:
+        f.write(garbage)
+    print("wrote", path(corrupt_name), f"(fully junk, {size} bytes)")
+
+
 def main():
     random.seed(20260314)  # deterministic corruption across regenerations
     make_textual_pdf()
@@ -350,7 +364,7 @@ def main():
     make_corrupt_variant("receipt-textual.pdf", "receipt-textual-corrupt.pdf")
     make_corrupt_variant("receipt-word.docx", "receipt-word-corrupt.docx")
     make_corrupt_variant("receipt-scanned.pdf", "receipt-scanned-corrupt.pdf")
-    make_corrupt_variant("receipt-email.html", "receipt-email-corrupt.html")
+    make_corrupt_html_variant("receipt-email.html", "receipt-email-corrupt.html")
 
 
 if __name__ == "__main__":

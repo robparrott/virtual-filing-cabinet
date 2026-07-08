@@ -1,27 +1,46 @@
 /**
- * First, deliberately minimal step of the deterministic pipeline: watch
- * Filing Cabinet/INBOX/ and relocate whatever's sitting there into
- * Filing Cabinet/PROCESSING/OUTBOX/. No validation, dedup, or archiving yet
- * — see PLAN.md Milestone 2 for what's still to come.
+ * Watches Filing Cabinet/INBOX/ and, for each file sitting there, runs
+ * sanitizeFile_ (see OcrValidation.gs) to validate/fix it before it lands in
+ * Filing Cabinet/PROCESSING/OUTBOX/ — or PROCESSING/REVIEW/<issue>/ if it
+ * can't be fixed. No dedup or archiving yet — see PLAN.md Milestone 2 for
+ * what's still to come.
  *
- * "Copy to OUTBOX" is implemented here as a move (the file's parent folder
- * changes; no duplicate is created) rather than a true Drive copy, so a file
- * ends up in exactly one place and re-running this doesn't pile up repeats.
- * If literal duplication is actually wanted instead, swap moveTo() below for
- * file.makeCopy(DriveApp.getFolderById(outboxId)).
+ * sanitizeFile_ itself decides between a plain move (already-valid PDFs,
+ * the common no-op case) and a sanitize-then-move (everything else), so a
+ * file always ends up relocated out of INBOX exactly once per run.
+ *
+ * The file list is snapshotted into a plain array up front, before any
+ * processing starts — confirmed directly: iterating DriveApp's live
+ * FileIterator while sanitizeFile_ moves/trashes files out of the same
+ * folder mid-loop causes some files to be revisited (duplicate archiveOriginal_
+ * copies, duplicate scratch docs, one file processed twice ~10-16s apart in a
+ * single run). The iterator isn't a stable snapshot; mutating the folder
+ * you're iterating over is the bug, not any Drive OCR/API flakiness.
  */
 
 function monitorInbox() {
   var inboxId = getFolderId_('INBOX_FOLDER_ID');
-  var outboxId = getFolderId_('OUTBOX_FOLDER_ID');
-  var outbox = DriveApp.getFolderById(outboxId);
+  var runStart = new Date().getTime();
 
-  var files = DriveApp.getFolderById(inboxId).getFiles();
-  while (files.hasNext()) {
-    var file = files.next();
-    file.moveTo(outbox);
-    console.log('Moved to OUTBOX: ' + file.getName());
+  var fileList = [];
+  var iterator = DriveApp.getFolderById(inboxId).getFiles();
+  while (iterator.hasNext()) {
+    fileList.push(iterator.next());
   }
+
+  var count = 0;
+  for (var i = 0; i < fileList.length; i++) {
+    var file = fileList[i];
+    var fileName = file.getName();
+    count++;
+    var fileStart = new Date().getTime();
+    sanitizeFile_(file);
+    console.log('monitorInbox: file #' + count + ' (' + fileName + ') took '
+      + (new Date().getTime() - fileStart) + 'ms; ' + (new Date().getTime() - runStart)
+      + 'ms elapsed in this run so far');
+  }
+  console.log('monitorInbox: processed ' + count + ' file(s) in '
+    + (new Date().getTime() - runStart) + 'ms total');
 }
 
 /**

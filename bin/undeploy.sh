@@ -91,6 +91,8 @@ CLASSIFICATION_FAILED_ID=$(lookup_folder "classification-failed" "${REVIEW_ID}")
 PENDING_APPROVAL_ID=$(lookup_folder "pending-approval" "${REVIEW_ID}")
 INBOX_ID=$(lookup_folder "INBOX" "${ROOT_ID}")
 ARCHIVE_ID=$(lookup_folder "ARCHIVE" "${ROOT_ID}")
+ARCHIVE_ORIGINAL_ID=$(lookup_folder "ORIGINAL" "${ARCHIVE_ID}")
+ARCHIVE_PDFS_ID=$(lookup_folder "PDFs" "${ARCHIVE_ID}")
 CABINET_ID=$(lookup_folder "CABINET" "${ROOT_ID}")
 
 # The Apps Script project's Drive file is a *script*, not a folder — deploy.sh
@@ -112,7 +114,7 @@ count_files() {
     | jq '.files | length'
 }
 
-ARCHIVE_COUNT=$(count_files "${ARCHIVE_ID}")
+ARCHIVE_COUNT=$(( $(count_files "${ARCHIVE_ID}") + $(count_files "${ARCHIVE_ORIGINAL_ID}") + $(count_files "${ARCHIVE_PDFS_ID}") ))
 INBOX_COUNT=$(count_files "${INBOX_ID}")
 OUTBOX_COUNT=$(count_files "${OUTBOX_ID}")
 REVIEW_COUNT=$(( $(count_files "${NO_TEXT_LAYER_ID}") + $(count_files "${CORRUPT_FILE_ID}") + $(count_files "${CLASSIFICATION_FAILED_ID}") + $(count_files "${PENDING_APPROVAL_ID}") ))

@@ -12,12 +12,12 @@ For progress against this design, see [PLAN.md](PLAN.md). For agent operating ru
 
 ## Principles
 
-- **`ARCHIVE/` is the source of truth.** Once a document passes validation it is moved there "as-is" (original bytes and filename), permanently and immutably.
+- **`ARCHIVE/` is the source of truth.** Every file `OcrValidation.gs` sees gets an unconditional, untouched copy in `ARCHIVE/ORIGINAL/` — regardless of whether sanitization succeeds — and any file that is (or becomes) a valid, searchable PDF also gets a copy in `ARCHIVE/PDFs/`. This is not "as-is original bytes only" as this project first assumed: sanitization may need to OCR or reformat a document into a searchable PDF, so `ARCHIVE/` holds both forms, in two separate subdirectories, side by side. A document not sitting in `ARCHIVE/` is a bug — see CLAUDE.md's core architecture rule. (`Dedup.gs` doesn't exist yet, so nothing here checks for or skips duplicates — re-ingesting the same document currently just archives it again. That's a known, deliberately deferred gap, not an oversight — see PLAN.md.)
 - **`CABINET/` (the categorized, renamed view) is disposable and regenerable.** It's a top-level folder alongside `INBOX/`, `PROCESSING/`, and `ARCHIVE/`, containing the category tree. It must be re-derivable at any time by taking everything in `ARCHIVE/` and replaying it back through `INBOX/`.
 - **Idempotent by content hash.** Re-ingesting a document already in `ARCHIVE/` is recognized and handled as either *ignore* (already filed correctly) or *self-heal* (regenerate the missing categorized copy from the archive + its recorded classification, no re-review needed). Rebuilding the entire categorized view is this same mechanism applied at bulk scale — there is no separate "rebuild" code path.
 - **Bulk-safe ingest ships before classification.** The ability to scan/drop a large batch of documents in and have them safely validated, deduped, and archived exists independently of — and before — any AI classification. Classification is a separate, independently re-runnable stage.
 - **Human review is folder-based, not a spreadsheet.** A human reviews by looking in specific per-issue-class folders (or a staged "pending approval" folder) and moving files with Drive's native UI. No Google Sheet or other external index is used — file-based state plus a metadata sidecar per document covers every need identified so far.
-- **Every document gets a metadata sidecar (YAML)**, written while it's being processed, deliberately structured so a future agent can answer fiscal/insurance/property questions without re-OCRing anything. This lives alongside the document as it moves through `PROCESSING/` — `ARCHIVE/` itself holds only the untouched original, nothing added.
+- **Every document gets a metadata sidecar (YAML)**, written while it's being processed, deliberately structured so a future agent can answer fiscal/insurance/property questions without re-OCRing anything. This lives alongside the document as it moves through `PROCESSING/` — not yet implemented (`MetadataExtractor.gs` doesn't exist), and never written into `ARCHIVE/` once it is.
 - **Avoid premium/paid services unless they're a clear accelerator.** No Document AI/Vision API, no paid Vertex AI, no Workspace admin features — standard per-user OAuth and free-tier Gemini throughout v1.
 - **Observability is folder health, not a monitoring stack.** A transient folder (`INBOX/`, anything under `PROCESSING/`) that isn't draining, or an issue-class folder that's accumulating, is itself the alert. A lightweight periodic count-log is enough for v1 — no external monitoring tool, no custom Log sheet/file. Apps Script's built-in execution logging (the Executions view) is sufficient for debugging individual runs.
 
@@ -29,11 +29,13 @@ Filing Cabinet/                                                    [root]
   PROCESSING/
     OUTBOX/                                                        [transient] validated + deduped; metadata YAML written here; "ready to file"; output of the non-AI steps
     REVIEW/
-      no-text-layer/                                               [transient] issue-class outbox — OCR totally failed
+      no-text-layer/                                               [transient] issue-class outbox — no usable text, or contains an embedded image (never auto-OCR'd — see OcrValidation.gs)
       corrupt-file/                                                [transient] issue-class outbox — file unreadable/corrupt
       classification-failed/                                       [transient] issue-class outbox — Gemini call malformed or errored after retry
       pending-approval/<Category>/[<Subcategory>/]<Person-Object>/<Year>/   [transient] AI-classified, staged at its proposed final path+name, awaiting a human to move it up into CABINET
-  ARCHIVE/                                                          [PERMANENT] immutable "as-is" originals only (untouched name/bytes, flat — no date subfolders, no sidecars); source of truth
+  ARCHIVE/
+    ORIGINAL/                                                        [PERMANENT] every file OcrValidation.gs sees, untouched, unconditionally
+    PDFs/                                                             [PERMANENT] the sanitized/validated searchable PDF, whenever one exists
   CABINET/<Category>/[<Subcategory>/]<Person-Object>/<Year>/        [PERMANENT] human-browsable, renamed, categorized view — regenerable at any time from ARCHIVE
   <root name> (Apps Script project file)                            [PERMANENT] the deployed apps-script/ code — not a folder, a script file; see note below
 ```
@@ -96,13 +98,46 @@ Every "(time trigger)" below is a `ScriptApp` time-driven trigger, polling on a 
 Filing Cabinet/INBOX/                              [transient]
         │  DriveIntakeScanner.gs (time trigger, cursor-based batching for large drops)
         ▼
-OcrValidation.gs  (in-flight compute, not a folder)
-   1. Check embedded text layer
-   2. Insufficient → Drive OCR fallback (files.copy + OCR import to Google Doc, extract text)
-   3. Still insufficient → route to PROCESSING/REVIEW/no-text-layer/ (or corrupt-file/ if unreadable)
+OcrValidation.gs  (implemented — validates two things per file: searchable, and a PDF;
+                    also does ARCHIVE/ archiving directly — see note below)
+   0. Unconditionally, before anything else: copies the untouched incoming file as-is
+      into ARCHIVE/ORIGINAL/ — every file, whether sanitization below succeeds or not.
+   1. Already a searchable PDF with NO embedded image (checked via a Drive Docs
+      conversion, plus a structural check confirming no image XObject is present)
+      → no-op passthrough (the common case for born-digital PDFs).
+   2. Non-PDF, non-image with real extractable text (Word doc, HTML) → auto-converted
+      to PDF (Drive Docs conversion + export as PDF).
+   3. Any PDF or image containing an embedded image → ALWAYS routes to
+      PROCESSING/REVIEW/no-text-layer/, regardless of whether Drive's conversion finds
+      text. No OCR auto-fix is attempted for image content — deliberately rejected
+      after live testing: Drive's PDF/image-to-Doc conversion recognizes text from
+      images regardless of the `ocr` flag (confirmed directly, so "found text" can't
+      mean "already has its own text layer" once an image's involved), and exporting
+      that OCR'd Doc back to PDF visibly alters the page (image resized/repositioned,
+      recognized text appended below it as separate flowing content) rather than
+      adding an invisible text layer over the original scan. See OcrValidation.gs's
+      header comment for the full reasoning. This is the primary real-world case
+      (scanner output) — currently always going to human review, a known, deliberate
+      limitation, not an oversight.
+   4. Whichever of #1/#2 produced a valid searchable PDF → that PDF is copied into
+      ARCHIVE/PDFs/ and also placed into PROCESSING/OUTBOX/.
+   5. No usable text (non-image case), unreadable/corrupt, or an unsupported mime type
+      → routes to PROCESSING/REVIEW/no-text-layer/ or corrupt-file/ respectively. Step
+      #0 still ran, so the original is archived either way — only the ARCHIVE/PDFs/
+      copy and the OUTBOX/ placement are skipped.
+   NOTE ON ORDERING: this deliberately moves ARCHIVE/-writing earlier than the diagram
+   below originally planned (into OcrValidation.gs, ahead of Dedup.gs/Archiver.gs) — an
+   explicit, later decision, not the original design. No dedup check exists yet, so
+   re-ingesting an already-archived document currently just archives/processes it again;
+   Dedup.gs (below) will need to check ARCHIVE/ up front and skip re-archiving once it's
+   built, and Archiver.gs's original job (moving a validated file into ARCHIVE/) is now
+   largely already done here — its remaining scope needs revisiting once Dedup.gs exists.
         │ (usable text)
         ▼
-Dedup.gs — content hash (SHA-256 of normalized extracted text) vs. hash embedded in ARCHIVE filenames
+Dedup.gs (not yet built) — content hash (SHA-256 of normalized extracted text) vs. hash
+   embedded in ARCHIVE filenames. Per the note above, this now needs to run BEFORE
+   OcrValidation.gs's archiving step (not after, as originally planned) to actually
+   prevent duplicate archiving — today it doesn't exist, so nothing dedups yet:
    • no match anywhere in ARCHIVE          → NEW: continue ↓
    • match + CABINET copy still present    → IGNORE: log only, delete the redundant INBOX copy, no folder/file changes
    • match + CABINET copy missing/absent   → SELF-HEAL: regenerate the CABINET copy directly from the ARCHIVE
@@ -112,7 +147,11 @@ Dedup.gs — content hash (SHA-256 of normalized extracted text) vs. hash embedd
                                               Idempotency section below.
         │ (NEW only)
         ▼
-Archiver.gs — moves the validated file into Filing Cabinet/ARCHIVE/ "as-is", flat, unrenamed   [PERMANENT from here on]
+Filing Cabinet/ARCHIVE/{ORIGINAL,PDFs}/             [PERMANENT] populated directly by
+                                                     OcrValidation.gs above (see note) —
+                                                     Archiver.gs's remaining scope (if
+                                                     any, beyond what's already done) is
+                                                     an open detail for when Dedup.gs is designed
         │
         ▼
 MetadataExtractor.gs — writes a YAML metadata file (see config/metadata-schema.md) into
@@ -137,7 +176,7 @@ Filing Cabinet/CABINET/<Category>/.../<Year>/      [PERMANENT] regenerable, huma
 
 ## Idempotency / Kappa Replay Model
 
-**Idempotency key:** SHA-256 hash of the normalized extracted text, embedded directly in each archived file's name under `ARCHIVE/` — this makes `ARCHIVE/` itself a self-indexing dedup store for the new/ignore/self-heal check below; no separate index/database/sheet is needed. `ARCHIVE/` holds only the original file, nothing else — no dates, no sidecars.
+**Idempotency key (planned, not yet implemented):** SHA-256 hash of the normalized extracted text, embedded directly in each archived file's name under `ARCHIVE/` — this makes `ARCHIVE/` itself a self-indexing dedup store for the new/ignore/self-heal check below; no separate index/database/sheet is needed. **Current gap:** `OcrValidation.gs` archives files under their plain original name today (no hash embedded), since it archives ahead of `Dedup.gs` and no hash-naming scheme exists yet — two different source documents that happen to share a filename could collide in `ARCHIVE/ORIGINAL/`/`ARCHIVE/PDFs/` until `Dedup.gs` introduces real hash-based naming and dedup. Not a silent risk to ignore, just not built yet.
 
 **Three-way branch, evaluated in `Dedup.gs` after validation succeeds:**
 

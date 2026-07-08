@@ -181,6 +181,12 @@ echo "  PROCESSING/REVIEW/pending-approval: ${PENDING_APPROVAL_ID}"
 ARCHIVE_ID=$(find_or_create "ARCHIVE" "${ROOT_ID}")
 echo "  ARCHIVE: ${ARCHIVE_ID}"
 
+ARCHIVE_ORIGINAL_ID=$(find_or_create "ORIGINAL" "${ARCHIVE_ID}")
+echo "  ARCHIVE/ORIGINAL: ${ARCHIVE_ORIGINAL_ID}"
+
+ARCHIVE_PDFS_ID=$(find_or_create "PDFs" "${ARCHIVE_ID}")
+echo "  ARCHIVE/PDFs: ${ARCHIVE_PDFS_ID}"
+
 CABINET_ID=$(find_or_create "CABINET" "${ROOT_ID}")
 echo "  CABINET: ${CABINET_ID}"
 
@@ -238,7 +244,11 @@ if [ ! -f ".clasp.json" ]; then
 fi
 
 echo "Pushing apps-script/ ..." >&2
-clasp push
+# --force: clasp otherwise prompts for confirmation whenever appsscript.json
+# changed, and with no TTY attached (or when scripted) that prompt just
+# silently no-ops ("Skipping push.") instead of pushing. deploy.sh's whole
+# job is making the remote match local source, so always force it.
+clasp push --force
 SCRIPT_ID=$(jq -r '.scriptId' .clasp.json)
 cd "${REPO_ROOT}"
 
@@ -267,6 +277,8 @@ folders:
   processing_review_classification_failed: "${CLASSIFICATION_FAILED_ID}"
   processing_review_pending_approval: "${PENDING_APPROVAL_ID}"
   archive: "${ARCHIVE_ID}"
+  archive_original: "${ARCHIVE_ORIGINAL_ID}"
+  archive_pdfs: "${ARCHIVE_PDFS_ID}"
   cabinet: "${CABINET_ID}"
 EOF
 echo "  Wrote ${STATE_CONFIG#"${REPO_ROOT}"/}" >&2
@@ -282,8 +294,12 @@ Done. Two manual steps remain — open the Apps Script editor (run 'clasp open'
 from apps-script/, or find the project at script.google.com):
 
 1. Project Settings -> Script Properties -> add:
-     INBOX_FOLDER_ID  = ${INBOX_ID}
-     OUTBOX_FOLDER_ID = ${OUTBOX_ID}
+     INBOX_FOLDER_ID                = ${INBOX_ID}
+     OUTBOX_FOLDER_ID               = ${OUTBOX_ID}
+     REVIEW_NO_TEXT_LAYER_FOLDER_ID  = ${NO_TEXT_LAYER_ID}
+     REVIEW_CORRUPT_FILE_FOLDER_ID   = ${CORRUPT_FILE_ID}
+     ARCHIVE_ORIGINAL_FOLDER_ID      = ${ARCHIVE_ORIGINAL_ID}
+     ARCHIVE_PDFS_FOLDER_ID          = ${ARCHIVE_PDFS_ID}
    (also available any time in ${STATE_CONFIG#"${REPO_ROOT}"/})
 
 2. Run installTrigger() once from the editor (requires interactive

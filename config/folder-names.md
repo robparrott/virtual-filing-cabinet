@@ -8,11 +8,13 @@ Filing Cabinet/                                                    [root]
   PROCESSING/
     OUTBOX/                                                        [transient] validated + deduped + metadata-tagged, ready for classification
     REVIEW/
-      no-text-layer/                                               [transient] OCR totally failed
+      no-text-layer/                                               [transient] no usable text, or contains an embedded image (never auto-OCR'd — see apps-script/src/OcrValidation.gs)
       corrupt-file/                                                [transient] file unreadable/corrupt
       classification-failed/                                       [transient] Gemini response malformed or errored
       pending-approval/<Category>/[<Subcategory>/]<Person-Object>/<Year>/   [transient] staged, awaiting human approval
-  ARCHIVE/                                                          [PERMANENT] immutable originals only, flat — no dates, no sidecars
+  ARCHIVE/
+    ORIGINAL/                                                        [PERMANENT] every file OcrValidation.gs sees, untouched, unconditionally
+    PDFs/                                                             [PERMANENT] the sanitized/validated searchable PDF, whenever one exists
   CABINET/<Category>/[<Subcategory>/]<Person-Object>/<Year>/        [PERMANENT] regenerable, human-browsable, renamed view
 ```
 
@@ -22,8 +24,12 @@ Set once via the Apps Script editor's Project Settings → Script Properties (ne
 
 - `INBOX_FOLDER_ID`
 - `OUTBOX_FOLDER_ID`
-- `REVIEW_ROOT_ID`
-- `ARCHIVE_ROOT_ID`
+- `REVIEW_NO_TEXT_LAYER_FOLDER_ID`
+- `REVIEW_CORRUPT_FILE_FOLDER_ID`
+- `REVIEW_ROOT_ID` (not yet consumed by any script — reserved for `classification-failed/`/`pending-approval/` routing once `GeminiClassifier.gs` exists)
+- `ARCHIVE_ORIGINAL_FOLDER_ID`
+- `ARCHIVE_PDFS_FOLDER_ID`
+- `ARCHIVE_ROOT_ID` (not yet consumed by any script)
 - `CABINET_ROOT_ID`
 - One property per vendor/source landing zone the `SourceAggregator.gs` pulls from (e.g. `SCANNER_LANDING_FOLDER_ID`)
 - `GEMINI_API_KEY`
