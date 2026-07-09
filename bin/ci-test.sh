@@ -16,9 +16,9 @@
 #
 # NOT wired into any actual CI/CD system yet (see PLAN.md Milestone 6) —
 # this script is the shape that would be, once dropped into one. One real
-# limitation blocks fully unattended use today: the `inbox-to-outbox`
-# scenario needs its Script Properties and installTrigger() done by hand in
-# the Apps Script editor (see docs/setup-checklist.md) for whatever instance
+# limitation blocks fully unattended use today: test/run-tests.sh's scenarios
+# need their Script Properties and installTriggers() done by hand in the
+# Apps Script editor (see docs/setup-checklist.md) for whatever instance
 # name gets used — there's no way around that yet for a brand-new ephemeral
 # instance, since those two steps are deliberately manual (see CLAUDE.md
 # Sensitive Data Boundary). Until that's addressed, expect this to time out
@@ -44,7 +44,7 @@ down (even on failure), and prints the test result.
 
 Examples:
   $(basename "$0") -y
-  $(basename "$0") -y "TEST_FILING_CABINET_1234" inbox-to-outbox
+  $(basename "$0") -y "TEST_FILING_CABINET_1234" ingest
 EOF
 }
 

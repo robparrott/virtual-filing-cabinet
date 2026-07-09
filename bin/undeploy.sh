@@ -5,14 +5,15 @@
 # depend on local .deploy-state/ existing), so it can find and remove an
 # instance even from a fresh checkout that never ran deploy.sh itself.
 #
-# Data safety: ARCHIVE/, INBOX/, and everything under PROCESSING/ (including
-# its REVIEW/* subfolders — nothing filed or fully resolved yet) is preserved
-# by flattening every file (recursively, no subfolder hierarchy kept) into a
-# new "<name> ARCHIVE backup <timestamp>" folder at Drive root. Only CABINET/
-# — the classified, renamed view, a disposable/regenerable derivative of
-# ARCHIVE per DESIGN.md — is discarded along with the rest of the instance.
-# Everything removed is trashed (Drive's recoverable Trash), never a
-# permanent delete.
+# Data safety: ARCHIVE/, INBOX/, OUTBOX/, and everything under PROCESSING/
+# (PENDING_TRIAGE/, MIME_VALIDATED/, PDF_FORMATTED/, plus its REVIEW/*
+# subfolders — nothing filed or fully resolved yet) is preserved by
+# flattening every file (recursively, no subfolder hierarchy kept) into a
+# new "<name> ARCHIVE backup <timestamp>" folder at Drive root. Only
+# CABINET/ — the classified, renamed view, a disposable/regenerable
+# derivative of ARCHIVE per DESIGN.md — is discarded along with the rest
+# of the instance. Everything removed is trashed (Drive's recoverable
+# Trash), never a permanent delete.
 #
 # Usage: bin/undeploy.sh <filing-cabinet-name>
 
@@ -28,10 +29,11 @@ usage() {
 Usage: $(basename "$0") [-y|--yes] <filing-cabinet-name>
 
 Tears down a Filing Cabinet instance:
-  - Preserves ARCHIVE/, INBOX/, and everything under PROCESSING/ (including
-    REVIEW/*) by moving every file, recursively, into a new flat folder
-    "<name> ARCHIVE backup <timestamp>" at Drive root — no subfolder
-    hierarchy, just all the files together.
+  - Preserves ARCHIVE/, INBOX/, OUTBOX/, and everything under PROCESSING/
+    (PENDING_TRIAGE/, MIME_VALIDATED/, PDF_FORMATTED/, REVIEW/*) by moving
+    every file, recursively, into a new flat folder "<name> ARCHIVE backup
+    <timestamp>" at Drive root — no subfolder hierarchy, just all the
+    files together.
   - Trashes (recoverable, not a permanent delete) CABINET/, the rest of the
     instance's folder tree, and its Apps Script project.
 
@@ -83,16 +85,19 @@ if [ -z "$ROOT_ID" ]; then
 fi
 
 PROCESSING_ID=$(lookup_folder "PROCESSING" "${ROOT_ID}")
-OUTBOX_ID=$(lookup_folder "OUTBOX" "${PROCESSING_ID}")
+PENDING_TRIAGE_ID=$(lookup_folder "PENDING_TRIAGE" "${PROCESSING_ID}")
+MIME_VALIDATED_ID=$(lookup_folder "MIME_VALIDATED" "${PROCESSING_ID}")
+PDF_FORMATTED_ID=$(lookup_folder "PDF_FORMATTED" "${PROCESSING_ID}")
 REVIEW_ID=$(lookup_folder "REVIEW" "${PROCESSING_ID}")
-NO_TEXT_LAYER_ID=$(lookup_folder "no-text-layer" "${REVIEW_ID}")
-CORRUPT_FILE_ID=$(lookup_folder "corrupt-file" "${REVIEW_ID}")
-CLASSIFICATION_FAILED_ID=$(lookup_folder "classification-failed" "${REVIEW_ID}")
-PENDING_APPROVAL_ID=$(lookup_folder "pending-approval" "${REVIEW_ID}")
+NO_TEXT_LAYER_ID=$(lookup_folder "NO_TEXT_LAYER" "${REVIEW_ID}")
+CORRUPT_FILE_ID=$(lookup_folder "CORRUPT_FILE" "${REVIEW_ID}")
+CLASSIFICATION_FAILED_ID=$(lookup_folder "CLASSIFICATION_FAILED" "${REVIEW_ID}")
+PENDING_APPROVAL_ID=$(lookup_folder "PENDING_APPROVAL" "${REVIEW_ID}")
 INBOX_ID=$(lookup_folder "INBOX" "${ROOT_ID}")
+OUTBOX_ID=$(lookup_folder "OUTBOX" "${ROOT_ID}")
 ARCHIVE_ID=$(lookup_folder "ARCHIVE" "${ROOT_ID}")
 ARCHIVE_ORIGINAL_ID=$(lookup_folder "ORIGINAL" "${ARCHIVE_ID}")
-ARCHIVE_PDFS_ID=$(lookup_folder "PDFs" "${ARCHIVE_ID}")
+ARCHIVE_PDFS_ID=$(lookup_folder "PDFS" "${ARCHIVE_ID}")
 CABINET_ID=$(lookup_folder "CABINET" "${ROOT_ID}")
 
 # The Apps Script project's Drive file is a *script*, not a folder — deploy.sh
@@ -104,7 +109,7 @@ SCRIPT_ID=$(gws drive files list \
   | jq -r '.files[0].id // empty')
 
 # count_files FOLDER_ID — direct children only (a summary count, not exact
-# for pending-approval/'s nested Category/.../Year/ structure, but good
+# for PENDING_APPROVAL/'s nested Category/.../Year/ structure, but good
 # enough to inform the confirmation prompt).
 count_files() {
   local folder="$1"
@@ -117,6 +122,9 @@ count_files() {
 ARCHIVE_COUNT=$(( $(count_files "${ARCHIVE_ID}") + $(count_files "${ARCHIVE_ORIGINAL_ID}") + $(count_files "${ARCHIVE_PDFS_ID}") ))
 INBOX_COUNT=$(count_files "${INBOX_ID}")
 OUTBOX_COUNT=$(count_files "${OUTBOX_ID}")
+PENDING_TRIAGE_COUNT=$(count_files "${PENDING_TRIAGE_ID}")
+MIME_VALIDATED_COUNT=$(count_files "${MIME_VALIDATED_ID}")
+PDF_FORMATTED_COUNT=$(count_files "${PDF_FORMATTED_ID}")
 REVIEW_COUNT=$(( $(count_files "${NO_TEXT_LAYER_ID}") + $(count_files "${CORRUPT_FILE_ID}") + $(count_files "${CLASSIFICATION_FAILED_ID}") + $(count_files "${PENDING_APPROVAL_ID}") ))
 CABINET_COUNT=$(count_files "${CABINET_ID}")
 
@@ -129,7 +137,10 @@ About to undeploy '${ROOT_NAME}' (id: ${ROOT_ID}):
   Will preserve (moved into a new flat folder at Drive root, "${BACKUP_NAME}"):
     ARCHIVE/                        ~${ARCHIVE_COUNT} item(s)
     INBOX/                          ~${INBOX_COUNT} item(s)
-    PROCESSING/OUTBOX/              ~${OUTBOX_COUNT} item(s)
+    OUTBOX/                         ~${OUTBOX_COUNT} item(s)
+    PROCESSING/PENDING_TRIAGE/      ~${PENDING_TRIAGE_COUNT} item(s)
+    PROCESSING/MIME_VALIDATED/      ~${MIME_VALIDATED_COUNT} item(s)
+    PROCESSING/PDF_FORMATTED/       ~${PDF_FORMATTED_COUNT} item(s)
     PROCESSING/REVIEW/* (all four)  ~${REVIEW_COUNT} item(s)
 
   Will trash (Drive Trash, recoverable — not a permanent delete):
@@ -194,10 +205,13 @@ echo "Preserving unfiled/unprocessed content..." >&2
 flatten_into "${ARCHIVE_ID}" "ARCHIVE"
 flatten_into "${INBOX_ID}" "INBOX"
 flatten_into "${OUTBOX_ID}" "OUTBOX"
-flatten_into "${NO_TEXT_LAYER_ID}" "REVIEW-no-text-layer"
-flatten_into "${CORRUPT_FILE_ID}" "REVIEW-corrupt-file"
-flatten_into "${CLASSIFICATION_FAILED_ID}" "REVIEW-classification-failed"
-flatten_into "${PENDING_APPROVAL_ID}" "REVIEW-pending-approval"
+flatten_into "${PENDING_TRIAGE_ID}" "PENDING_TRIAGE"
+flatten_into "${MIME_VALIDATED_ID}" "MIME_VALIDATED"
+flatten_into "${PDF_FORMATTED_ID}" "PDF_FORMATTED"
+flatten_into "${NO_TEXT_LAYER_ID}" "REVIEW-NO_TEXT_LAYER"
+flatten_into "${CORRUPT_FILE_ID}" "REVIEW-CORRUPT_FILE"
+flatten_into "${CLASSIFICATION_FAILED_ID}" "REVIEW-CLASSIFICATION_FAILED"
+flatten_into "${PENDING_APPROVAL_ID}" "REVIEW-PENDING_APPROVAL"
 
 if [ -n "$SCRIPT_ID" ]; then
   echo "Trashing Apps Script project..." >&2

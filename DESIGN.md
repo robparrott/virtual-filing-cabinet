@@ -12,7 +12,8 @@ For progress against this design, see [PLAN.md](PLAN.md). For agent operating ru
 
 ## Principles
 
-- **`ARCHIVE/` is the source of truth.** Every file `OcrValidation.gs` sees gets an unconditional, untouched copy in `ARCHIVE/ORIGINAL/` — regardless of whether sanitization succeeds — and any file that is (or becomes) a valid, searchable PDF also gets a copy in `ARCHIVE/PDFs/`. This is not "as-is original bytes only" as this project first assumed: sanitization may need to OCR or reformat a document into a searchable PDF, so `ARCHIVE/` holds both forms, in two separate subdirectories, side by side. A document not sitting in `ARCHIVE/` is a bug — see CLAUDE.md's core architecture rule. (`Dedup.gs` doesn't exist yet, so nothing here checks for or skips duplicates — re-ingesting the same document currently just archives it again. That's a known, deliberately deferred gap, not an oversight — see PLAN.md.)
+- **`ARCHIVE/` is the source of truth.** Every file the pipeline claims from `INBOX/` gets a byte-for-byte, untouched copy in `ARCHIVE/ORIGINAL/`, deduplicated by a SHA-256 content hash embedded in the archived filename (`<hash>__<original filename>`) — so identical content is never archived twice, even under a different name or from a different source (this dedup does not gate the pipeline; the incoming file still proceeds regardless of whether a new archive copy was made). Once the pipeline produces a validated, searchable PDF (a future stage — see the state table below), that also gets a copy in `ARCHIVE/PDFS/`, side by side with `ORIGINAL/`. A document not sitting in `ARCHIVE/` is a bug — see CLAUDE.md's core architecture rule.
+- **The pipeline is one chained, stateless function per file, one entry point.** `processInbox()` is the *only* trigger — it runs once per minute, snapshots `INBOX/`, and for every file in that snapshot calls a chain of small, independently-testable transformation functions until the file reaches a terminal state (a `REVIEW/<REASON>/` folder or, eventually, `OUTBOX/`). Every transformation reads from exactly one input folder, claims a file by moving it out of that folder *before* doing any slower work, and always ends by moving/writing the file to exactly one next folder — either the next happy-path state or a `REVIEW/<REASON>/` dead letter. No other folder has its own trigger; nothing but `processInbox()` ever touches a file mid-chain. See "Full Pipeline / State Diagram" below for the concurrency reasoning this enables.
 - **`CABINET/` (the categorized, renamed view) is disposable and regenerable.** It's a top-level folder alongside `INBOX/`, `PROCESSING/`, and `ARCHIVE/`, containing the category tree. It must be re-derivable at any time by taking everything in `ARCHIVE/` and replaying it back through `INBOX/`.
 - **Idempotent by content hash.** Re-ingesting a document already in `ARCHIVE/` is recognized and handled as either *ignore* (already filed correctly) or *self-heal* (regenerate the missing categorized copy from the archive + its recorded classification, no re-review needed). Rebuilding the entire categorized view is this same mechanism applied at bulk scale — there is no separate "rebuild" code path.
 - **Bulk-safe ingest ships before classification.** The ability to scan/drop a large batch of documents in and have them safely validated, deduped, and archived exists independently of — and before — any AI classification. Classification is a separate, independently re-runnable stage.
@@ -23,24 +24,29 @@ For progress against this design, see [PLAN.md](PLAN.md). For agent operating ru
 
 ## Drive Structure
 
+Every state/folder name is `SCREAMING_SNAKE_CASE`, with documented exceptions for already-established short top-level names (`INBOX`, `OUTBOX`, `ARCHIVE`, `CABINET`, `REVIEW`, `PROCESSING`) which stay as-is rather than being expanded to their full state names.
+
 ```
 Filing Cabinet/                                                    [root]
-  INBOX/                                                           [transient] single canonical dropbox — every source lands here
+  INBOX/                                                           [transient] single canonical dropbox — every source lands here; state TO_INGEST
+  OUTBOX/                                                          [transient] top-level, sibling of INBOX — a destination, not a working folder; state TEXT_VERIFIED (not yet populated — see state table below)
   PROCESSING/
-    OUTBOX/                                                        [transient] validated + deduped; metadata YAML written here; "ready to file"; output of the non-AI steps
+    PENDING_TRIAGE/                                                [transient] claimed from INBOX, original archived; not yet triaged by MIME/format — currently as far as the automated pipeline goes; state PENDING_TRIAGE — IMPLEMENTED
     REVIEW/
-      no-text-layer/                                               [transient] issue-class outbox — no usable text, or contains an embedded image (never auto-OCR'd — see OcrValidation.gs)
-      corrupt-file/                                                [transient] issue-class outbox — file unreadable/corrupt
-      classification-failed/                                       [transient] issue-class outbox — Gemini call malformed or errored after retry
-      pending-approval/<Category>/[<Subcategory>/]<Person-Object>/<Year>/   [transient] AI-classified, staged at its proposed final path+name, awaiting a human to move it up into CABINET
+      NO_TEXT_LAYER/                                                [transient] issue-class dead letter — no usable text, or contains an embedded image (never auto-OCR'd — see notes below)
+      CORRUPT_FILE/                                                 [transient] issue-class dead letter — file unreadable/corrupt, or an exception during processing
+      CLASSIFICATION_FAILED/                                        [transient] issue-class dead letter — Gemini call malformed or errored after retry (not yet reachable — classification isn't built)
+      PENDING_APPROVAL/<Category>/[<Subcategory>/]<Person-Object>/<Year>/   [transient] AI-classified, staged at its proposed final path+name, awaiting a human to move it up into CABINET (not yet reachable)
   ARCHIVE/
-    ORIGINAL/                                                        [PERMANENT] every file OcrValidation.gs sees, untouched, unconditionally
-    PDFs/                                                             [PERMANENT] the sanitized/validated searchable PDF, whenever one exists
+    ORIGINAL/                                                        [PERMANENT] every file the pipeline has ever claimed from INBOX, byte-for-byte untouched, deduped by SHA-256 content hash (hash-prefixed filename)
+    PDFS/                                                             [PERMANENT] the validated searchable PDF, once produced (not yet populated — see state table below)
   CABINET/<Category>/[<Subcategory>/]<Person-Object>/<Year>/        [PERMANENT] human-browsable, renamed, categorized view — regenerable at any time from ARCHIVE
   <root name> (Apps Script project file)                            [PERMANENT] the deployed apps-script/ code — not a folder, a script file; see note below
 ```
 
-`CABINET/` is a top-level folder alongside `INBOX/`, `PROCESSING/`, and `ARCHIVE/`. Category folders (`Tax/`, `Financial-Investment/`, `Insurance/`, etc. — see [config/taxonomy.json](config/taxonomy.json)) live directly under it.
+`CABINET/` is a top-level folder alongside `INBOX/`, `OUTBOX/`, `PROCESSING/`, and `ARCHIVE/`. Category folders (`Tax/`, `Financial-Investment/`, `Insurance/`, etc. — see [config/taxonomy.json](config/taxonomy.json)) live directly under it.
+
+Each Drive folder above (`INBOX/`, `OUTBOX/`, `PROCESSING/`, `ARCHIVE/`) also carries a `README.md`, uploaded/refreshed by `bin/deploy.sh` from `config/drive-readmes/*.md` in this repo, describing the conditions that hold for files found there — read those in Drive itself if you're ever unsure what a file sitting in a given folder means.
 
 The Apps Script project (`apps-script/` in this repo, pushed via `clasp`) is itself a Drive file — a standalone script's `scriptId` **is** its Drive file ID. `bin/deploy.sh` moves it into the Filing Cabinet root right after creating it, so it sits alongside `INBOX/`/`PROCESSING/`/`ARCHIVE/`/`CABINET/` in Drive rather than loose at the top of My Drive (where `clasp create` puts new projects by default). This is purely organizational — the code doesn't need to live there for the pipeline to work, since it addresses folders by their Script Property IDs regardless of where the script file itself sits.
 
@@ -70,7 +76,7 @@ Filing Cabinet/INBOX/                                              [transient]
 
 **`bin/undeploy.sh` and data safety.** Tearing down an instance is not "delete everything" — `ARCHIVE/`, `INBOX/`, and everything under `PROCESSING/` (including its `REVIEW/*` subfolders) hold documents that are either the permanent source of truth or simply haven't finished being processed yet, and none of that is safe to discard. Only `CABINET/` is discardable, since it's explicitly a disposable, regenerable derivative of `ARCHIVE/` (see Principles above) — it's "the results of processing," not source data. So `undeploy.sh`:
 1. Creates a new, flat folder at Drive root, `<name> ARCHIVE backup <timestamp>`.
-2. Recursively moves every file (not folder) out of `ARCHIVE/`, `INBOX/`, `PROCESSING/OUTBOX/`, and all four `PROCESSING/REVIEW/*` folders into that one flat backup folder — no subfolder hierarchy preserved, each file renamed with a source prefix (e.g. `ARCHIVE_`, `REVIEW-pending-approval_`) for traceability. This also correctly drains `pending-approval/`'s nested `<Category>/.../<Year>/` structure once that exists.
+2. Recursively moves every file (not folder) out of `ARCHIVE/`, `INBOX/`, `PROCESSING/PENDING_TRIAGE/`, and all four `PROCESSING/REVIEW/*` folders into that one flat backup folder — no subfolder hierarchy preserved, each file renamed with a source prefix (e.g. `ARCHIVE_`, `REVIEW-PENDING_APPROVAL_`) for traceability. This also correctly drains `PENDING_APPROVAL/`'s nested `<Category>/.../<Year>/` structure once that exists.
 3. Trashes (Drive's recoverable Trash, never a permanent delete) the Apps Script project, `CABINET/`, and the rest of the now-emptied instance folder tree — trashing the root folder cascades to everything still under it.
 4. Removes the local `.deploy-state/<slug>/` directory.
 
@@ -92,93 +98,82 @@ The explicit exception: anything hardcoded on the far side of a third-party tool
 
 ## Full Pipeline / State Diagram
 
-Every "(time trigger)" below is a `ScriptApp` time-driven trigger, polling on a fixed interval — Apps Script has no native "file added to this Drive folder" event trigger (unlike `onEdit`/`onFormSubmit` for Sheets/Forms), so polling is the mechanism throughout, not a stopgap for just one module. `MonitorInbox.gs` currently polls every 1 minute (the tightest interval `ScriptApp.everyMinutes()` allows — valid values are 1/5/10/15/30). A true push-based alternative exists (Drive `watch()`/webhooks) but needs a Web App deployment, request verification, and channel-renewal logic — deliberately out of scope; this project has no Web App at all today (see `docs/deploy-runbook.md`'s note on why `clasp push` alone is the full deploy mechanism).
+`processInbox()` is the *only* trigger in the whole system — a `ScriptApp` time-driven trigger firing every 1 minute (the tightest interval `ScriptApp.everyMinutes()` allows — valid values are 1/5/10/15/30; Apps Script has no native "file added to this Drive folder" event trigger, unlike `onEdit`/`onFormSubmit` for Sheets/Forms, so polling is the mechanism here, not a stopgap for just one module). Every other transformation below is a plain function called from inside that one trigger's chain — not a separate trigger of its own. A true push-based alternative exists (Drive `watch()`/webhooks) but needs a Web App deployment, request verification, and channel-renewal logic — deliberately out of scope; this project has no Web App at all today (see `docs/deploy-runbook.md`'s note on why `clasp push` alone is the full deploy mechanism).
 
+**Why one entry point avoids the concurrency bug this replaced:** with every transformation chained inside a single handler, the only folder any *new* execution of `processInbox` can observe from the outside is `INBOX/` — every `PROCESSING/*` subfolder is only ever touched from inside an already-running chain. That collapses the concurrency question to one place: can two executions of `processInbox` both grab files out of `INBOX/`? They can't, as long as `LockService.getScriptLock()` is held for the *entire* handler run — acquired once, before `INBOX/` is even listed (via `snapshotFolder_`, which reads the folder into a plain array up front rather than iterating a live, mutating `FileIterator`), released only after every file picked up in that pass has reached a terminal state. If execution A is still mid-chain on file 2 of 5 when the next minute's tick fires, execution B's `tryLock()` simply fails (A still holds it) and B logs and exits immediately, having touched nothing — no file is ever visible to two executions at once. (A lock held only per-file, or only around the initial listing, would *not* be sufficient — B could still race A for files A hasn't reached yet.) Each transformation itself stays atomic on top of this: it claims a file by moving it out of its source folder *first*, then does any slower work (e.g. the archive copy) *second*, narrowing the window further even within one execution.
+
+```mermaid
+flowchart TD
+    INBOX["Filing Cabinet/INBOX/<br/>[transient] TO_INGEST"]
+    PENDING_TRIAGE["PROCESSING/PENDING_TRIAGE/<br/>[transient] PENDING_TRIAGE<br/><b>IMPLEMENTED</b> (pass-through only)"]
+    MIME_VALIDATED["PROCESSING/MIME_VALIDATED/<br/>[transient] MIME_VALIDATED<br/><b>IMPLEMENTED</b> (pass-through only)"]
+    PDF_FORMATTED["PROCESSING/PDF_FORMATTED/<br/>[transient] PDF_FORMATTED<br/><b>IMPLEMENTED</b> (pass-through only)"]
+    OUTBOX["Filing Cabinet/OUTBOX/<br/>[transient] TEXT_VERIFIED<br/><b>IMPLEMENTED</b>"]
+    METADATA["PROCESSING/METADATA_EXTRACTED/<br/>[transient] METADATA_EXTRACTED<br/>(future, Milestone 3, tentative path)"]
+    PENDING_APPROVAL["PROCESSING/REVIEW/PENDING_APPROVAL/.../<br/>[transient] RENAMED<br/>(future, Milestone 3)"]
+    CABINET["Filing Cabinet/CABINET/.../<br/>[PERMANENT] FILED<br/>(future, Milestone 3)"]
+    ARCHIVE_ORIGINAL[("ARCHIVE/ORIGINAL/<br/>[PERMANENT] hash-deduped<br/><b>IMPLEMENTED</b>")]
+    ARCHIVE_PDFS[("ARCHIVE/PDFS/<br/>[PERMANENT] ARCHIVED_AS_PDF<br/><b>IMPLEMENTED</b>, hash-deduped")]
+    NO_TEXT_LAYER["REVIEW/NO_TEXT_LAYER/<br/><b>IMPLEMENTED</b> dead letter"]
+    CORRUPT_FILE["REVIEW/CORRUPT_FILE/<br/><b>IMPLEMENTED</b> dead letter"]
+    CLASSIFICATION_FAILED["REVIEW/CLASSIFICATION_FAILED/<br/>(future, Milestone 3)"]
+
+    INBOX -->|"copyToPendingTriage_() — claim first,<br/>then archiveOriginalIfNew_()"| PENDING_TRIAGE
+    PENDING_TRIAGE -.->|"archive copy (skipped if hash<br/>already present — dedup, not a gate)"| ARCHIVE_ORIGINAL
+    INBOX -->|"exception during claim/archive"| CORRUPT_FILE
+
+    PENDING_TRIAGE -->|"validateMimeType_() — allow-list:<br/>PDF, DOCX, HTML"| MIME_VALIDATED
+    PENDING_TRIAGE -.->|"exception during move"| CORRUPT_FILE
+    MIME_VALIDATED -->|"unsupported/unrecognized MIME type"| CORRUPT_FILE
+
+    MIME_VALIDATED -->|"formatAsPdf_() — PDF passthrough;<br/>DOCX/HTML converted via Drive's<br/>Docs-format copy + PDF export"| PDF_FORMATTED
+    MIME_VALIDATED -.->|"exception during move"| CORRUPT_FILE
+    PDF_FORMATTED -.->|"exception during conversion/move"| CORRUPT_FILE
+
+    PDF_FORMATTED -->|"verifyTextLayer_() — no embedded<br/>image and has usable text"| OUTBOX
+    OUTBOX -.->|"archivePdfIfNew_() (hash-deduped,<br/>same tick, before the OUTBOX move)"| ARCHIVE_PDFS
+    PDF_FORMATTED -->|"embedded image detected (via converted<br/>Doc's structure) — never auto-OCR'd"| NO_TEXT_LAYER
+    PDF_FORMATTED -->|"no usable extractable text"| NO_TEXT_LAYER
+    PDF_FORMATTED -.->|"exception during verification"| CORRUPT_FILE
+
+    OUTBOX -.->|"extractMetadata_() — not built yet"| METADATA
+    METADATA -.->|"classify_() (Gemini) — not built yet"| PENDING_APPROVAL
+    METADATA -.->|"malformed/erroring classification"| CLASSIFICATION_FAILED
+    PENDING_APPROVAL -.->|"human moves file via Drive UI —<br/>the move IS the approval"| CABINET
+
+    classDef implemented fill:#2d5,stroke:#141,color:#000
+    classDef future fill:#eee,stroke:#999,color:#333,stroke-dasharray: 4 3
+    classDef deadletter fill:#f66,stroke:#a00,color:#000
+    class INBOX,PENDING_TRIAGE,MIME_VALIDATED,PDF_FORMATTED,OUTBOX,ARCHIVE_ORIGINAL,ARCHIVE_PDFS implemented
+    class METADATA,PENDING_APPROVAL,CABINET,CLASSIFICATION_FAILED future
+    class NO_TEXT_LAYER,CORRUPT_FILE deadletter
 ```
-Filing Cabinet/INBOX/                              [transient]
-        │  DriveIntakeScanner.gs (time trigger, cursor-based batching for large drops)
-        ▼
-OcrValidation.gs  (implemented — validates two things per file: searchable, and a PDF;
-                    also does ARCHIVE/ archiving directly — see note below)
-   0. Unconditionally, before anything else: copies the untouched incoming file as-is
-      into ARCHIVE/ORIGINAL/ — every file, whether sanitization below succeeds or not.
-   1. Already a searchable PDF with NO embedded image (checked via a Drive Docs
-      conversion, plus a structural check confirming no image XObject is present)
-      → no-op passthrough (the common case for born-digital PDFs).
-   2. Non-PDF, non-image with real extractable text (Word doc, HTML) → auto-converted
-      to PDF (Drive Docs conversion + export as PDF).
-   3. Any PDF or image containing an embedded image → ALWAYS routes to
-      PROCESSING/REVIEW/no-text-layer/, regardless of whether Drive's conversion finds
-      text. No OCR auto-fix is attempted for image content — deliberately rejected
-      after live testing: Drive's PDF/image-to-Doc conversion recognizes text from
-      images regardless of the `ocr` flag (confirmed directly, so "found text" can't
-      mean "already has its own text layer" once an image's involved), and exporting
-      that OCR'd Doc back to PDF visibly alters the page (image resized/repositioned,
-      recognized text appended below it as separate flowing content) rather than
-      adding an invisible text layer over the original scan. See OcrValidation.gs's
-      header comment for the full reasoning. This is the primary real-world case
-      (scanner output) — currently always going to human review, a known, deliberate
-      limitation, not an oversight.
-   4. Whichever of #1/#2 produced a valid searchable PDF → that PDF is copied into
-      ARCHIVE/PDFs/ and also placed into PROCESSING/OUTBOX/.
-   5. No usable text (non-image case), unreadable/corrupt, or an unsupported mime type
-      → routes to PROCESSING/REVIEW/no-text-layer/ or corrupt-file/ respectively. Step
-      #0 still ran, so the original is archived either way — only the ARCHIVE/PDFs/
-      copy and the OUTBOX/ placement are skipped.
-   NOTE ON ORDERING: this deliberately moves ARCHIVE/-writing earlier than the diagram
-   below originally planned (into OcrValidation.gs, ahead of Dedup.gs/Archiver.gs) — an
-   explicit, later decision, not the original design. No dedup check exists yet, so
-   re-ingesting an already-archived document currently just archives/processes it again;
-   Dedup.gs (below) will need to check ARCHIVE/ up front and skip re-archiving once it's
-   built, and Archiver.gs's original job (moving a validated file into ARCHIVE/) is now
-   largely already done here — its remaining scope needs revisiting once Dedup.gs exists.
-        │ (usable text)
-        ▼
-Dedup.gs (not yet built) — content hash (SHA-256 of normalized extracted text) vs. hash
-   embedded in ARCHIVE filenames. Per the note above, this now needs to run BEFORE
-   OcrValidation.gs's archiving step (not after, as originally planned) to actually
-   prevent duplicate archiving — today it doesn't exist, so nothing dedups yet:
-   • no match anywhere in ARCHIVE          → NEW: continue ↓
-   • match + CABINET copy still present    → IGNORE: log only, delete the redundant INBOX copy, no folder/file changes
-   • match + CABINET copy missing/absent   → SELF-HEAL: regenerate the CABINET copy directly from the ARCHIVE
-                                              original + its previously recorded classification — no re-classification,
-                                              no human review (already approved once). Exactly where that
-                                              classification record lives long-term is an open detail — see
-                                              Idempotency section below.
-        │ (NEW only)
-        ▼
-Filing Cabinet/ARCHIVE/{ORIGINAL,PDFs}/             [PERMANENT] populated directly by
-                                                     OcrValidation.gs above (see note) —
-                                                     Archiver.gs's remaining scope (if
-                                                     any, beyond what's already done) is
-                                                     an open detail for when Dedup.gs is designed
-        │
-        ▼
-MetadataExtractor.gs — writes a YAML metadata file (see config/metadata-schema.md) into
-                        PROCESSING/OUTBOX/, next to the working copy — never into ARCHIVE/
-        │
-        ▼
-Filing Cabinet/PROCESSING/OUTBOX/                  [transient] "ready to file" — output of all non-AI steps
-        │  GeminiClassifier.gs (time trigger)
-        ▼
-   • malformed/erroring response → PROCESSING/REVIEW/classification-failed/
-   • parsed OK (even if low confidence — still staged, just flagged in the YAML) → ↓
-Filing Cabinet/PROCESSING/REVIEW/pending-approval/<Category>/.../<Year>/   [transient] renamed copy staged here
-        │  human inspects, then moves the file (Drive UI) up into the matching path under CABINET —
-        │  this move IS the approval action, nothing else is required
-        ▼
-Filing Cabinet/CABINET/<Category>/.../<Year>/      [PERMANENT] regenerable, human-browsable
-        │  ReconcileCabinet.gs (time trigger): notices the new arrival and records filed_path/filed_date
-        │  (persistence mechanism TBD — not written into ARCHIVE/)
-        ▼
-      done
-```
+
+**The full happy path (states 1-5) is now implemented for real — no stubs remain in it.** Solid arrows are implemented; dashed arrows are future work (states 6-9), listed here for orientation, not yet built. See `apps-script/src/Triage.gs`'s `copyToPendingTriage_()`/`archiveOriginalIfNew_()`, `apps-script/src/MimeValidation.gs`'s `validateMimeType_()`, `apps-script/src/PdfFormat.gs`'s `formatAsPdf_()`, and `apps-script/src/TextVerification.gs`'s `verifyTextLayer_()`/`archivePdfIfNew_()`. `verifyTextLayer_()` detects embedded-image content by converting the PDF to a scratch Google Doc (same technique `formatAsPdf_()` uses) and checking the resulting Doc's *structure* for inline images — confirmed empirically this session that Drive's PDF-to-Doc conversion embeds a scanned page's image directly into the converted Doc rather than silently OCR-ing it away, so this is a reliable signal without needing to parse raw PDF bytes. Any embedded image, or no usable extractable text, routes to `REVIEW/NO_TEXT_LAYER/` — **never auto-OCR'd**, regardless of whether the source also happened to carry a simulated/embedded text layer (confirmed this session: Drive's conversion recognizes text from images regardless of the `ocr` flag, so "found text" can't be trusted once an image is involved). Once a file clears verification, `archivePdfIfNew_()` writes a hash-deduped copy into `ARCHIVE/PDFS/` (mirroring `archiveOriginalIfNew_()`'s pattern for `ARCHIVE/ORIGINAL/`) *before* the final move into `OUTBOX/`, in the same execution. Because all four links run inside the same `processInbox()` execution, a file never visibly rests in `PENDING_TRIAGE/`, `MIME_VALIDATED/`, or `PDF_FORMATTED/` — it passes through all three in one tick.
+
+**Full state enumeration** (folder-presence state machine — a document's state *is* which folder it's in):
+
+| # | State | Folder path | Status |
+|---|-------|-------------|--------|
+| 1 | `TO_INGEST` | `INBOX/` (established name, not renamed) | existing |
+| 2 | `PENDING_TRIAGE` | `PROCESSING/PENDING_TRIAGE/` | **implemented** (pure pass-through) |
+| 3 | `MIME_VALIDATED` | `PROCESSING/MIME_VALIDATED/` | **implemented** (pure pass-through) — `validateMimeType_()` checks a supported allow-list (PDF/DOCX/HTML), unsupported types route to `REVIEW/CORRUPT_FILE/` |
+| 4 | `PDF_FORMATTED` | `PROCESSING/PDF_FORMATTED/` | **implemented** (pure pass-through) — `formatAsPdf_()` passes PDFs through unchanged, converts DOCX/HTML to a real PDF via the Advanced Drive Service |
+| 5 | `TEXT_VERIFIED` | `OUTBOX/` (established name, not renamed) | **implemented** — `verifyTextLayer_()` rejects embedded-image/no-text content to `REVIEW/NO_TEXT_LAYER/`, archives the validated PDF into `ARCHIVE/PDFS/` (hash-deduped), then moves to `OUTBOX/`. This completes the happy path — states 1-5 are all real now, no stub remains. |
+| 6 | `METADATA_EXTRACTED` | `PROCESSING/METADATA_EXTRACTED/` (tentative) | future (Milestone 3) |
+| 7 | `RENAMED` | `PROCESSING/REVIEW/PENDING_APPROVAL/...` (established) | future (Milestone 3) |
+| 8 | `ARCHIVED_AS_PDF` | `ARCHIVE/PDFS/` (established) | **implemented** alongside state 5 (see above) — listed here for state-number completeness, since it's populated as part of the state-5 transition rather than its own separate link |
+| 9 | `FILED` | `CABINET/...` (established) | future (Milestone 3) |
+
+Design decisions carried forward from the retired `OcrValidation.gs` prototype (superseded, not ported — see PLAN.md), now actually re-solved in states 3-5: any PDF or image containing an embedded image should never be auto-OCR'd — confirmed via live testing (both in the original prototype and again this session, via `verifyTextLayer_()`) that Drive's PDF/image-to-Doc conversion recognizes text from images regardless of the `ocr` flag, so "found text" alone can never be trusted to mean "already has a real text layer" once an image is involved; exporting that OCR'd Doc back to PDF visibly alters the page (image resized/repositioned, recognized text appended below it as separate flowing content) rather than adding an invisible text layer over the original scan. This is the primary real-world case (scanner output) and always routes to `REVIEW/NO_TEXT_LAYER/` until a real, non-visually-altering OCR mechanism is found — a known, deliberate limitation, not an oversight (see PLAN.md's still-open OCR-mechanism gap). Word docs and HTML with real extractable text were found safe to auto-convert to PDF via Drive's own Docs conversion — this is exactly what `formatAsPdf_()` does (state 4). State 3's allow-list (`MimeType.PDF`/`MimeType.MICROSOFT_WORD`/`MimeType.HTML`), state 4's conversion mechanism (`Drive.Files.copy(..., {convert: true})` + `Blob.getAs('application/pdf')`), and state 5's image-detection mechanism (`DocumentApp`'s `Body.getImages()` on the converted scratch Doc) were all confirmed against official Apps Script/Drive API references before use, not assumed — notably, `MimeType.MICROSOFT_WORD` is the modern `.docx` type, not the legacy `.doc` one (`MimeType.MICROSOFT_WORD_LEGACY`), and `'application/pdf'` is documented as the one universally-valid `getAs()` conversion target.
+
+`MetadataExtractor.gs` (state 6) will need a metadata YAML sidecar per document (see `config/metadata-schema.md`), written into whatever `PROCESSING/METADATA_EXTRACTED/` ends up being, never into `ARCHIVE/`. `GeminiClassifier.gs` (feeding state 7) is the Classification Contract described further down this document — unaffected by this restructuring, still not built.
 
 ## Idempotency / Kappa Replay Model
 
-**Idempotency key (planned, not yet implemented):** SHA-256 hash of the normalized extracted text, embedded directly in each archived file's name under `ARCHIVE/` — this makes `ARCHIVE/` itself a self-indexing dedup store for the new/ignore/self-heal check below; no separate index/database/sheet is needed. **Current gap:** `OcrValidation.gs` archives files under their plain original name today (no hash embedded), since it archives ahead of `Dedup.gs` and no hash-naming scheme exists yet — two different source documents that happen to share a filename could collide in `ARCHIVE/ORIGINAL/`/`ARCHIVE/PDFs/` until `Dedup.gs` introduces real hash-based naming and dedup. Not a silent risk to ignore, just not built yet.
+**Idempotency key — implemented for both ARCHIVE/ subdirectories.** SHA-256 hash of the raw file bytes (`sha256Hex_()` over `Utilities.computeDigest`), embedded directly in each archived file's name (`<hash>__<original filename>`) — this makes `ARCHIVE/` itself a self-indexing dedup store; no separate index/database/sheet is needed. `archiveOriginalIfNew_()` (`apps-script/src/Triage.gs`) does this for the raw, as-ingested bytes into `ARCHIVE/ORIGINAL/`; `archivePdfIfNew_()` (`apps-script/src/TextVerification.gs`) mirrors the same pattern for the final, validated PDF's bytes into `ARCHIVE/PDFS/`, run at state 5 just before the `OUTBOX/` move. Both use `findByHashPrefix_()` (Drive v2 Advanced Service — `DriveApp` alone only supports exact-name lookup) to skip the archive write if a match already exists. **Neither dedup gates or branches the pipeline** — the incoming file still proceeds through the full chain either way; they only prevent redundant copies from piling up in `ARCHIVE/`. The fuller new/ignore/self-heal branching below (based on hash of *normalized extracted text*, and reacting to whether a `CABINET/` copy exists) is still planned, not built — it depends on states not yet implemented (classification, filing).
 
-**Three-way branch, evaluated in `Dedup.gs` after validation succeeds:**
+**Three-way branch (planned, not yet implemented) — will run once text extraction and filing exist:**
 
 1. **New** — hash not found anywhere in `ARCHIVE/` → proceeds through archiving → metadata → classification → staged approval.
 2. **Ignore** — hash found, and a corresponding `CABINET/` file still exists → redundant re-ingestion. Delete/skip the incoming `INBOX/` copy, log it, nothing else changes.

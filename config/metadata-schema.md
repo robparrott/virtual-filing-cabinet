@@ -12,9 +12,9 @@ While a document is being processed, a matching `.yaml` file (same basename, `.y
 | `source` | `MetadataExtractor.gs` | `scanner` \| `gmail` \| `manual` \| `backfill` |
 | `original_filename` | `MetadataExtractor.gs` | The filename as it arrived in `INBOX/` |
 | `ingested_at` | `MetadataExtractor.gs` | ISO 8601 timestamp |
-| `ocr_method` | `OcrValidation.gs` | `embedded` \| `drive-ocr` \| `none` |
-| `text_layer_present` | `OcrValidation.gs` | boolean |
-| `format_converted` | `OcrValidation.gs` | boolean — true if the source wasn't already a PDF (Word doc, HTML, image) and was auto-converted |
+| `ocr_method` | states 3-4 (`MIME_VALIDATED`/`PDF_FORMATTED`, not yet built — see DESIGN.md) | `embedded` \| `drive-ocr` \| `none` |
+| `text_layer_present` | states 3-4 (not yet built) | boolean |
+| `format_converted` | states 3-4 (not yet built) | boolean — true if the source wasn't already a PDF (Word doc, HTML, image) and was auto-converted |
 | `category` | `GeminiClassifier.gs` | Must match `config/taxonomy.json` |
 | `subcategory` | `GeminiClassifier.gs` | Optional; must match taxonomy if present |
 | `person_object` | `GeminiClassifier.gs` | Must match `config/taxonomy.json` |

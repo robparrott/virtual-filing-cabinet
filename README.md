@@ -6,7 +6,7 @@ See [DESIGN.md](DESIGN.md) for the full architecture and standards, [PLAN.md](PL
 
 ## Status
 
-Milestone 2 in progress. Milestone 1 (`bin/deploy.sh`) creates the Drive folder skeleton. Milestone 2's first slice, `apps-script/`'s `MonitorInbox.gs`, relocates files from `INBOX` to `PROCESSING/OUTBOX` — no validation, dedup, archiving, or classification yet. See [PLAN.md](PLAN.md) for progress and what's next.
+Milestone 2 in progress. Milestone 1 (`bin/deploy.sh`) creates the Drive folder skeleton — fully verified, see [PLAN.md](PLAN.md). Milestone 2's happy path (states 1-5) is now fully implemented as a chained, stateless functional model — one `processInbox()` trigger, one file-at-a-time chain of small functions, each reading from a single input folder and always moving/writing to exactly one next folder (happy path or a `REVIEW/<REASON>/` dead letter): `apps-script/`'s `Triage.gs` claims a file from `INBOX/` and archives a deduped copy into `ARCHIVE/ORIGINAL/`; `MimeValidation.gs` checks its MIME type against a supported allow-list (PDF/DOCX/HTML); `PdfFormat.gs` converts DOCX/HTML into a real PDF (PDFs pass through unchanged); `TextVerification.gs` detects embedded-image content (never auto-OCR'd — routes to `REVIEW/NO_TEXT_LAYER/` instead), archives the validated PDF into `ARCHIVE/PDFS/` (also deduped), and moves the file into `OUTBOX/`. No stub remains in the happy path. See [DESIGN.md](DESIGN.md)'s state table/diagram for the full chain (states 6-9 still ahead) and [PLAN.md](PLAN.md) for progress and what's next.
 
 ## Repo Layout
 
@@ -20,17 +20,28 @@ virtual-filing-cabinet/
 │   ├── undeploy.sh               # counterpart: tears down an instance, preserving unfiled/archived data
 │   ├── ci-test.sh                # deploy -> test -> undeploy an ephemeral instance, reports PASS/FAIL
 │   └── lib.sh                    # shared helpers (sourced by all three, not run directly)
-├── apps-script/                 # deterministic pipeline (Milestone 2), managed via clasp
+├── apps-script/                 # chained, stateless pipeline (Milestone 2), managed via clasp
 │   ├── .clasp.json.template     # copy to .clasp.json (gitignored) after `clasp create`
 │   └── src/                     # clasp's rootDir — manifest lives here, not at the apps-script/ top level
 │       ├── appsscript.json      # manifest (scopes, timezone) — clasp reads/pushes from rootDir, not apps-script/
 │       ├── Config.gs            # sole Script Properties access point
-│       └── MonitorInbox.gs      # monitorInbox(): INBOX → PROCESSING/OUTBOX
+│       ├── Pipeline.gs          # processInbox(): the one trigger; runChain_() orchestrates each file
+│       ├── Triage.gs            # copyToPendingTriage_(): INBOX → PENDING_TRIAGE, + archiveOriginalIfNew_()
+│       ├── MimeValidation.gs    # validateMimeType_(): PENDING_TRIAGE → MIME_VALIDATED, allow-list check
+│       ├── PdfFormat.gs         # formatAsPdf_(): MIME_VALIDATED → PDF_FORMATTED, converts DOCX/HTML to real PDF
+│       ├── TextVerification.gs  # verifyTextLayer_(): PDF_FORMATTED → OUTBOX, never-auto-OCR image detection, + archivePdfIfNew_()
+│       ├── Triggers.gs          # installTriggers(): one-time setup of the processInbox trigger
+│       └── Utils.gs             # snapshotFolder_, reviewRoute_, sha256Hex_, findByHashPrefix_
 ├── config/
 │   ├── taxonomy.json            # categories, subcategories, people/objects
 │   ├── naming-convention.md     # locked file naming rule
 │   ├── metadata-schema.md       # YAML sidecar schema
-│   └── folder-names.md          # logical Drive folder names (no real IDs)
+│   ├── folder-names.md          # logical Drive folder names (no real IDs)
+│   └── drive-readmes/           # README.md source content deployed into each Drive folder
+│       ├── INBOX.md
+│       ├── OUTBOX.md
+│       ├── PROCESSING.md
+│       └── ARCHIVE.md
 ├── docs/
 │   ├── setup-checklist.md       # manual one-time setup
 │   ├── deploy-runbook.md        # how bin/deploy.sh works (Drive folders + Apps Script, one script)

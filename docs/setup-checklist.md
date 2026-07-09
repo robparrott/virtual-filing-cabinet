@@ -27,6 +27,9 @@
 4. **Set Script Properties** — in the Apps Script editor: Project Settings → Script Properties. Use the folder IDs `bin/deploy.sh` printed at the end of its run:
    - `INBOX_FOLDER_ID`
    - `OUTBOX_FOLDER_ID`
+   - `PROCESSING_PENDING_TRIAGE_FOLDER_ID`
+   - `PROCESSING_MIME_VALIDATED_FOLDER_ID`
+   - `PROCESSING_PDF_FORMATTED_FOLDER_ID`
    - `REVIEW_NO_TEXT_LAYER_FOLDER_ID`
    - `REVIEW_CORRUPT_FILE_FOLDER_ID`
    - `ARCHIVE_ORIGINAL_FOLDER_ID`
@@ -34,7 +37,7 @@
 
    **Never** set these via `clasp`, and never write real values into any committed file — see the Sensitive Data Boundary in [CLAUDE.md](../CLAUDE.md).
 
-5. **Register the trigger:** in the Apps Script editor, run `installTrigger()` once manually (Apps Script requires this be done interactively for auth the first time). This installs a 1-minute time-driven trigger for `monitorInbox` — the tightest polling interval Apps Script allows; there's no native "file added to folder" event trigger (see `DESIGN.md`).
+5. **Register the trigger:** in the Apps Script editor, run `installTriggers()` once manually (Apps Script requires this be done interactively for auth the first time). This installs a single 1-minute time-driven trigger for `processInbox` — the tightest polling interval Apps Script allows; there's no native "file added to folder" event trigger (see `DESIGN.md`). All pipeline steps run as one chained function call inside `processInbox`, so this stays the only trigger even as more steps are added later.
 
 ## Optional
 

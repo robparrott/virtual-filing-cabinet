@@ -23,15 +23,23 @@ Deploys (idempotently):
   1. The Drive folder structure:
        <name>/
          INBOX/
+         OUTBOX/
          PROCESSING/
-           OUTBOX/
+           PENDING_TRIAGE/
+           MIME_VALIDATED/
+           PDF_FORMATTED/
            REVIEW/
-             no-text-layer/
-             corrupt-file/
-             classification-failed/
-             pending-approval/
+             NO_TEXT_LAYER/
+             CORRUPT_FILE/
+             CLASSIFICATION_FAILED/
+             PENDING_APPROVAL/
          ARCHIVE/
+           ORIGINAL/
+           PDFS/
          CABINET/
+     Plus a README.md inside INBOX/, OUTBOX/, PROCESSING/, and ARCHIVE/ —
+     refreshed from config/drive-readmes/ every run — describing what holds
+     true for files found in each.
   2. The apps-script/ Apps Script project (creates it on first run, pushes
      the current code every run).
 
@@ -95,6 +103,11 @@ require_cmd clasp "install: npm install -g @google/clasp"
 
 setup_gws_auth
 
+# So relative paths to config/drive-readmes/*.md (used by upload_readme
+# below) resolve correctly regardless of where this script was invoked from
+# — gws's --upload only accepts paths within the current directory.
+cd "${REPO_ROOT}"
+
 # ---------------------------------------------------------------------------
 # Phase 1: Drive folder structure via gws.
 # ---------------------------------------------------------------------------
@@ -126,6 +139,37 @@ find_or_create() {
   create_folder "$name" "$parent"
 }
 
+# find_file_by_name NAME PARENT_ID — prints the ID of a (non-folder) file
+# with this exact name directly under PARENT_ID, or nothing.
+find_file_by_name() {
+  local name="$1" parent="$2"
+  gws drive files list \
+    --params "$(jq -n --arg q "name='${name}' and '${parent}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'" '{q: $q, fields: "files(id)"}')" \
+    | jq -r '.files[0].id // empty'
+}
+
+# upload_readme FOLDER_ID TEMPLATE_PATH — finds or creates a README.md in
+# FOLDER_ID and refreshes its content from TEMPLATE_PATH every run (the same
+# idempotent-refresh pattern as config.yaml below), so the in-Drive
+# documentation a human sees while browsing always matches what's committed
+# rather than whatever was there when the folder was first created.
+upload_readme() {
+  local folder_id="$1" template_path="$2"
+  local existing_id
+  existing_id=$(find_file_by_name "README.md" "$folder_id")
+  if [ -n "$existing_id" ]; then
+    gws drive files update \
+      --params "$(jq -n --arg id "$existing_id" '{fileId: $id}')" \
+      --upload "$template_path" --upload-content-type "text/markdown" \
+      >/dev/null
+  else
+    gws drive files create \
+      --json "$(jq -n --arg name "README.md" --argjson parents "$(jq -n --arg p "$folder_id" '[$p]')" '{name: $name, parents: $parents}')" \
+      --upload "$template_path" --upload-content-type "text/markdown" \
+      >/dev/null
+  fi
+}
+
 echo "Deploying '${ROOT_NAME}'..." >&2
 
 # The root is the one place a name collision could nest this structure inside
@@ -153,39 +197,55 @@ echo "  ${ROOT_NAME}: ${ROOT_ID}"
 
 INBOX_ID=$(find_or_create "INBOX" "${ROOT_ID}")
 echo "  INBOX: ${INBOX_ID}"
+upload_readme "${INBOX_ID}" "config/drive-readmes/INBOX.md"
+
+# OUTBOX is a top-level sibling of INBOX, not nested under PROCESSING/ — it's
+# a terminal/happy-path destination, not an in-progress state. See DESIGN.md.
+OUTBOX_ID=$(find_or_create "OUTBOX" "${ROOT_ID}")
+echo "  OUTBOX: ${OUTBOX_ID}"
+upload_readme "${OUTBOX_ID}" "config/drive-readmes/OUTBOX.md"
 
 PROCESSING_ID=$(find_or_create "PROCESSING" "${ROOT_ID}")
 echo "  PROCESSING: ${PROCESSING_ID}"
+upload_readme "${PROCESSING_ID}" "config/drive-readmes/PROCESSING.md"
 
-OUTBOX_ID=$(find_or_create "OUTBOX" "${PROCESSING_ID}")
-echo "  PROCESSING/OUTBOX: ${OUTBOX_ID}"
+PENDING_TRIAGE_ID=$(find_or_create "PENDING_TRIAGE" "${PROCESSING_ID}")
+echo "  PROCESSING/PENDING_TRIAGE: ${PENDING_TRIAGE_ID}"
+
+MIME_VALIDATED_ID=$(find_or_create "MIME_VALIDATED" "${PROCESSING_ID}")
+echo "  PROCESSING/MIME_VALIDATED: ${MIME_VALIDATED_ID}"
+
+PDF_FORMATTED_ID=$(find_or_create "PDF_FORMATTED" "${PROCESSING_ID}")
+echo "  PROCESSING/PDF_FORMATTED: ${PDF_FORMATTED_ID}"
 
 REVIEW_ID=$(find_or_create "REVIEW" "${PROCESSING_ID}")
 echo "  PROCESSING/REVIEW: ${REVIEW_ID}"
 
 # Named individually (not a loop var) so each ID is available below for
 # config.yaml — also keeps this bash-3.2-safe (no associative arrays), since
-# that's still the default /bin/bash on macOS.
-NO_TEXT_LAYER_ID=$(find_or_create "no-text-layer" "${REVIEW_ID}")
-echo "  PROCESSING/REVIEW/no-text-layer: ${NO_TEXT_LAYER_ID}"
+# that's still the default /bin/bash on macOS. SCREAMING_SNAKE_CASE, matching
+# every other state/folder name in this pipeline.
+NO_TEXT_LAYER_ID=$(find_or_create "NO_TEXT_LAYER" "${REVIEW_ID}")
+echo "  PROCESSING/REVIEW/NO_TEXT_LAYER: ${NO_TEXT_LAYER_ID}"
 
-CORRUPT_FILE_ID=$(find_or_create "corrupt-file" "${REVIEW_ID}")
-echo "  PROCESSING/REVIEW/corrupt-file: ${CORRUPT_FILE_ID}"
+CORRUPT_FILE_ID=$(find_or_create "CORRUPT_FILE" "${REVIEW_ID}")
+echo "  PROCESSING/REVIEW/CORRUPT_FILE: ${CORRUPT_FILE_ID}"
 
-CLASSIFICATION_FAILED_ID=$(find_or_create "classification-failed" "${REVIEW_ID}")
-echo "  PROCESSING/REVIEW/classification-failed: ${CLASSIFICATION_FAILED_ID}"
+CLASSIFICATION_FAILED_ID=$(find_or_create "CLASSIFICATION_FAILED" "${REVIEW_ID}")
+echo "  PROCESSING/REVIEW/CLASSIFICATION_FAILED: ${CLASSIFICATION_FAILED_ID}"
 
-PENDING_APPROVAL_ID=$(find_or_create "pending-approval" "${REVIEW_ID}")
-echo "  PROCESSING/REVIEW/pending-approval: ${PENDING_APPROVAL_ID}"
+PENDING_APPROVAL_ID=$(find_or_create "PENDING_APPROVAL" "${REVIEW_ID}")
+echo "  PROCESSING/REVIEW/PENDING_APPROVAL: ${PENDING_APPROVAL_ID}"
 
 ARCHIVE_ID=$(find_or_create "ARCHIVE" "${ROOT_ID}")
 echo "  ARCHIVE: ${ARCHIVE_ID}"
+upload_readme "${ARCHIVE_ID}" "config/drive-readmes/ARCHIVE.md"
 
 ARCHIVE_ORIGINAL_ID=$(find_or_create "ORIGINAL" "${ARCHIVE_ID}")
 echo "  ARCHIVE/ORIGINAL: ${ARCHIVE_ORIGINAL_ID}"
 
-ARCHIVE_PDFS_ID=$(find_or_create "PDFs" "${ARCHIVE_ID}")
-echo "  ARCHIVE/PDFs: ${ARCHIVE_PDFS_ID}"
+ARCHIVE_PDFS_ID=$(find_or_create "PDFS" "${ARCHIVE_ID}")
+echo "  ARCHIVE/PDFS: ${ARCHIVE_PDFS_ID}"
 
 CABINET_ID=$(find_or_create "CABINET" "${ROOT_ID}")
 echo "  CABINET: ${CABINET_ID}"
@@ -269,8 +329,11 @@ apps_script:
   script_id: "${SCRIPT_ID}"
 folders:
   inbox: "${INBOX_ID}"
+  outbox: "${OUTBOX_ID}"
   processing: "${PROCESSING_ID}"
-  processing_outbox: "${OUTBOX_ID}"
+  processing_pending_triage: "${PENDING_TRIAGE_ID}"
+  processing_mime_validated: "${MIME_VALIDATED_ID}"
+  processing_pdf_formatted: "${PDF_FORMATTED_ID}"
   processing_review: "${REVIEW_ID}"
   processing_review_no_text_layer: "${NO_TEXT_LAYER_ID}"
   processing_review_corrupt_file: "${CORRUPT_FILE_ID}"
@@ -294,14 +357,20 @@ Done. Two manual steps remain — open the Apps Script editor (run 'clasp open'
 from apps-script/, or find the project at script.google.com):
 
 1. Project Settings -> Script Properties -> add:
-     INBOX_FOLDER_ID                = ${INBOX_ID}
-     OUTBOX_FOLDER_ID               = ${OUTBOX_ID}
-     REVIEW_NO_TEXT_LAYER_FOLDER_ID  = ${NO_TEXT_LAYER_ID}
-     REVIEW_CORRUPT_FILE_FOLDER_ID   = ${CORRUPT_FILE_ID}
-     ARCHIVE_ORIGINAL_FOLDER_ID      = ${ARCHIVE_ORIGINAL_ID}
-     ARCHIVE_PDFS_FOLDER_ID          = ${ARCHIVE_PDFS_ID}
+     INBOX_FOLDER_ID                  = ${INBOX_ID}
+     OUTBOX_FOLDER_ID                 = ${OUTBOX_ID}
+     PROCESSING_PENDING_TRIAGE_FOLDER_ID = ${PENDING_TRIAGE_ID}
+     PROCESSING_MIME_VALIDATED_FOLDER_ID = ${MIME_VALIDATED_ID}
+     PROCESSING_PDF_FORMATTED_FOLDER_ID = ${PDF_FORMATTED_ID}
+     REVIEW_NO_TEXT_LAYER_FOLDER_ID    = ${NO_TEXT_LAYER_ID}
+     REVIEW_CORRUPT_FILE_FOLDER_ID     = ${CORRUPT_FILE_ID}
+     ARCHIVE_ORIGINAL_FOLDER_ID        = ${ARCHIVE_ORIGINAL_ID}
+     ARCHIVE_PDFS_FOLDER_ID            = ${ARCHIVE_PDFS_ID}
    (also available any time in ${STATE_CONFIG#"${REPO_ROOT}"/})
 
-2. Run installTrigger() once from the editor (requires interactive
-   authorization the first time).
+2. Run installTriggers() once from the editor (requires interactive
+   authorization the first time). Registers the single processInbox trigger
+   — future pipeline steps are added as chained function calls inside
+   processInbox's own logic, not as additional triggers, so this stays a
+   one-time step even as the pipeline grows.
 EOF

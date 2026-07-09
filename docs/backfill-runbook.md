@@ -14,7 +14,7 @@ Guided by [CLAUDE.md](../CLAUDE.md), Cowork's job is deliberately narrow. It sho
 
 1. **Dry run first.** Ask Cowork to produce a report of what it intends to move into `INBOX/` before it moves anything, given the likely size of a multi-year backlog. Review the report.
 2. **Run in small batches**, not the entire backlog at once, so `DriveIntakeScanner.gs`'s cursor-based batching (see [DESIGN.md](../DESIGN.md)) has a manageable amount to drain per pass, and so review folders don't get overwhelming.
-3. **Let the automated pipeline finish each batch** (check `PROCESSING/REVIEW/pending-approval/` and approve as normal) before starting the next batch.
+3. **Let the automated pipeline finish each batch** (check `PROCESSING/REVIEW/PENDING_APPROVAL/` and approve as normal) before starting the next batch.
 
 ## Idempotency note
 
