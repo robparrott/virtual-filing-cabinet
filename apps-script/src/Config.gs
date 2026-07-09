@@ -10,3 +10,11 @@ function getFolderId_(key) {
   }
   return value;
 }
+
+// Callable via `clasp run setScriptProperties_ --params '[{"KEY": "value", ...}]'`
+// — see docs/gcp-automation-bootstrap.md. Requires the Apps Script project's
+// executionApi manifest access + a one-time GCP-project link before clasp
+// run works at all; see that doc for the full prerequisite chain.
+function setScriptProperties_(props) {
+  PropertiesService.getScriptProperties().setProperties(props, true);
+}

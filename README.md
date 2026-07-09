@@ -46,7 +46,7 @@ virtual-filing-cabinet/
 ├── docs/
 │   ├── setup-checklist.md       # manual one-time setup
 │   ├── deploy-runbook.md        # how bin/deploy.sh works (Drive folders + Apps Script, one script)
-│   ├── gcp-automation-bootstrap.md  # deferred plan to fully automate Script Properties/triggers
+│   ├── gcp-automation-bootstrap.md  # deferred runbook: isolated dev Google account + fuller clasp run automation
 │   ├── backfill-runbook.md      # one-time legacy backfill via Claude Cowork
 │   └── testing-plan.md          # per-milestone manual verification scenarios
 └── test/

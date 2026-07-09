@@ -279,7 +279,19 @@ fi
 
 if [ ! -f ".clasp.json" ]; then
   echo "No Apps Script project provisioned yet for '${ROOT_NAME}' — creating one..." >&2
+
+  # clasp create clones the brand-new (bare) remote project's manifest down
+  # into src/appsscript.json, clobbering our own committed one in the
+  # process — confirmed directly (it silently stripped enabledAdvancedServices
+  # and executionApi from a live run). Since the very next step is `clasp
+  # push --force`, an unnoticed clobber here would get pushed right back up,
+  # permanently corrupting every brand-new instance's manifest. Save our
+  # version first, restore it right after — clasp push below is what's
+  # actually supposed to make the remote match local, not clasp create.
+  SAVED_APPSSCRIPT_JSON=$(cat src/appsscript.json)
+
   clasp create --type standalone --title "${ROOT_NAME}" --rootDir ./src
+  echo "${SAVED_APPSSCRIPT_JSON}" > src/appsscript.json
 
   # A standalone Apps Script project IS a Drive file (scriptId == its Drive
   # file ID), and clasp create drops it wherever Google puts new root-level
@@ -310,6 +322,85 @@ echo "Pushing apps-script/ ..." >&2
 # job is making the remote match local source, so always force it.
 clasp push --force
 SCRIPT_ID=$(jq -r '.scriptId' .clasp.json)
+
+# ---------------------------------------------------------------------------
+# Phase 2.5: attempt clasp-run automation (Script Properties + trigger
+# install) — see docs/gcp-automation-bootstrap.md. Requires: (a) clasp
+# logged in with a custom OAuth client capable of `clasp run` (the shared
+# default client can't do this), and (b) this instance's Apps Script project
+# already linked to a standard GCP project via the editor's "Change project"
+# (no API for that link — confirmed, genuinely irreducible, has to happen
+# once per instance by hand). Neither is guaranteed on any given run, so
+# every command here is failure-tolerant: if this whole section fails,
+# deploy.sh falls back to printing the manual instructions at the end,
+# exactly as it always has. deploy.sh is idempotent, so an instance that
+# fails here today (e.g. brand new, not yet linked) can simply be
+# re-deployed later once those prerequisites exist.
+# ---------------------------------------------------------------------------
+DEPLOYMENT_DESCRIPTION="processInbox API executable"
+AUTOMATION_OK=true
+
+# clasp create already auto-creates one default (unlabeled — no description
+# field at all) deployment for every brand-new project — confirmed directly.
+# So: reuse whatever deployment already exists (there's normally exactly
+# one), rather than matching by description and potentially creating a
+# second, redundant one alongside that default. --json's top-level shape is
+# a plain array (confirmed directly, not an object with a "deployments"
+# key), so this is deliberately tolerant of that.
+EXISTING_DEPLOYMENT_ID=""
+if DEPLOYMENTS_JSON=$(clasp list-deployments --json 2>/dev/null); then
+  EXISTING_DEPLOYMENT_ID=$(echo "${DEPLOYMENTS_JSON}" \
+    | jq -r 'if type == "array" then . else (.deployments // []) end
+             | .[]? | (.deploymentId // .id) // empty' 2>/dev/null \
+    | head -1) || EXISTING_DEPLOYMENT_ID=""
+fi
+
+if [ -n "${EXISTING_DEPLOYMENT_ID}" ]; then
+  if ! clasp update-deployment "${EXISTING_DEPLOYMENT_ID}" --description "${DEPLOYMENT_DESCRIPTION}" >&2; then
+    echo "  Warning: failed to update existing API Executable deployment (${EXISTING_DEPLOYMENT_ID})." >&2
+    AUTOMATION_OK=false
+  fi
+else
+  if ! clasp create-deployment --description "${DEPLOYMENT_DESCRIPTION}" >&2; then
+    echo "  No API Executable deployment yet (create-deployment failed) — clasp run automation unavailable this run." >&2
+    AUTOMATION_OK=false
+  fi
+fi
+
+SCRIPT_PROPS_SET=false
+TRIGGER_INSTALLED=false
+if [ "${AUTOMATION_OK}" = true ]; then
+  PROPS_JSON=$(jq -n \
+    --arg inbox "${INBOX_ID}" --arg outbox "${OUTBOX_ID}" \
+    --arg pending_triage "${PENDING_TRIAGE_ID}" --arg mime_validated "${MIME_VALIDATED_ID}" \
+    --arg pdf_formatted "${PDF_FORMATTED_ID}" --arg no_text_layer "${NO_TEXT_LAYER_ID}" \
+    --arg corrupt_file "${CORRUPT_FILE_ID}" --arg archive_original "${ARCHIVE_ORIGINAL_ID}" \
+    --arg archive_pdfs "${ARCHIVE_PDFS_ID}" \
+    '{
+      INBOX_FOLDER_ID: $inbox,
+      OUTBOX_FOLDER_ID: $outbox,
+      PROCESSING_PENDING_TRIAGE_FOLDER_ID: $pending_triage,
+      PROCESSING_MIME_VALIDATED_FOLDER_ID: $mime_validated,
+      PROCESSING_PDF_FORMATTED_FOLDER_ID: $pdf_formatted,
+      REVIEW_NO_TEXT_LAYER_FOLDER_ID: $no_text_layer,
+      REVIEW_CORRUPT_FILE_FOLDER_ID: $corrupt_file,
+      ARCHIVE_ORIGINAL_FOLDER_ID: $archive_original,
+      ARCHIVE_PDFS_FOLDER_ID: $archive_pdfs
+    }')
+
+  if clasp run setScriptProperties_ --params "[${PROPS_JSON}]" >&2; then
+    SCRIPT_PROPS_SET=true
+  else
+    echo "  clasp run setScriptProperties_ failed — likely not yet linked to a GCP project (see docs/gcp-automation-bootstrap.md)." >&2
+  fi
+
+  if clasp run installTriggers >&2; then
+    TRIGGER_INSTALLED=true
+  else
+    echo "  clasp run installTriggers failed — likely not yet linked to a GCP project (see docs/gcp-automation-bootstrap.md)." >&2
+  fi
+fi
+
 cd "${REPO_ROOT}"
 
 # ---------------------------------------------------------------------------
@@ -347,14 +438,25 @@ EOF
 echo "  Wrote ${STATE_CONFIG#"${REPO_ROOT}"/}" >&2
 
 # ---------------------------------------------------------------------------
-# What's left: deliberately manual (see CLAUDE.md Sensitive Data Boundary and
-# DESIGN.md Bootstrap Deployment — Script Properties are never set via clasp,
-# and Apps Script requires interactive authorization for a new trigger).
+# What's left, if anything: Script Properties/trigger install are now
+# attempted automatically above via `clasp run` (see docs/gcp-automation-
+# bootstrap.md) — this only prints manual fallback instructions for whatever
+# didn't succeed (e.g. a brand-new instance not yet linked to a GCP project,
+# or clasp not logged in with a custom-client credential capable of `clasp
+# run`). Re-running deploy.sh after fixing either prerequisite completes the
+# rest with no further action.
 # ---------------------------------------------------------------------------
-cat >&2 <<EOF
+if [ "${SCRIPT_PROPS_SET}" = true ] && [ "${TRIGGER_INSTALLED}" = true ]; then
+  echo "" >&2
+  echo "Done. Script Properties set and trigger installed automatically — no manual steps remain." >&2
+else
+  cat >&2 <<EOF
 
-Done. Two manual steps remain — open the Apps Script editor (run
+Done. Some manual step(s) remain — open the Apps Script editor (run
 'clasp open-script' from apps-script/, or find the project at script.google.com):
+EOF
+  if [ "${SCRIPT_PROPS_SET}" = false ]; then
+    cat >&2 <<EOF
 
 1. Project Settings -> Script Properties -> add:
      INBOX_FOLDER_ID                  = ${INBOX_ID}
@@ -367,6 +469,10 @@ Done. Two manual steps remain — open the Apps Script editor (run
      ARCHIVE_ORIGINAL_FOLDER_ID        = ${ARCHIVE_ORIGINAL_ID}
      ARCHIVE_PDFS_FOLDER_ID            = ${ARCHIVE_PDFS_ID}
    (also available any time in ${STATE_CONFIG#"${REPO_ROOT}"/})
+EOF
+  fi
+  if [ "${TRIGGER_INSTALLED}" = false ]; then
+    cat >&2 <<EOF
 
 2. Run installTriggers() once from the editor (requires interactive
    authorization the first time). Registers the single processInbox trigger
@@ -374,3 +480,11 @@ Done. Two manual steps remain — open the Apps Script editor (run
    processInbox's own logic, not as additional triggers, so this stays a
    one-time step even as the pipeline grows.
 EOF
+  fi
+  cat >&2 <<EOF
+
+If this is a brand-new instance, this is likely because it isn't yet linked
+to a GCP project for clasp run (see docs/gcp-automation-bootstrap.md) — do
+that link once, then just re-run deploy.sh to finish automatically.
+EOF
+fi
