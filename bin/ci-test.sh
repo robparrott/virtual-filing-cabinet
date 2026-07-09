@@ -19,11 +19,13 @@
 # limitation blocks fully unattended use today: test/run-tests.sh's scenarios
 # need their Script Properties and installTriggers() done by hand in the
 # Apps Script editor (see docs/setup-checklist.md) for whatever instance
-# name gets used — there's no way around that yet for a brand-new ephemeral
-# instance, since those two steps are deliberately manual (see CLAUDE.md
-# Sensitive Data Boundary). Until that's addressed, expect this to time out
-# on a fresh auto-generated instance unless you complete those steps for it
-# within the wait window.
+# name gets used. Fuller automation of both (via clasp run) is planned but
+# deliberately deferred — see docs/gcp-automation-bootstrap.md — and even
+# once built, this script stays fully ephemeral by design (a brand-new
+# instance would still need that bootstrap's one-time per-instance GCP
+# project link, so making instances long-lived here wouldn't help). Until
+# then, expect this to time out on a fresh auto-generated instance unless
+# you complete those two steps for it within the wait window.
 
 set -uo pipefail  # not -e: we need to run undeploy even if the test step fails
 
