@@ -39,6 +39,10 @@
 
 5. **Register the trigger:** in the Apps Script editor, run `installTriggers()` once manually (Apps Script requires this be done interactively for auth the first time). This installs a single 1-minute time-driven trigger for `processInbox` — the tightest polling interval Apps Script allows; there's no native "file added to folder" event trigger (see `DESIGN.md`). All pipeline steps run as one chained function call inside `processInbox`, so this stays the only trigger even as more steps are added later.
 
+   Fully automating steps 4 and 5 is possible but requires a separate OAuth client bootstrap — see [docs/gcp-automation-bootstrap.md](gcp-automation-bootstrap.md) (documented, deliberately deferred, not done yet).
+
+6. **(Optional) Set up `bin/logs.sh` for execution log access** — a smaller, already-implemented win: `./bin/logs.sh "Virtual Filing Cabinet" --project-number <N>` gets `clasp logs` working with just a GCP-project-number lookup, no new OAuth client. See [docs/deploy-runbook.md](deploy-runbook.md#pulling-execution-logs-binlogssh) for the one-time linking step.
+
 ## Optional
 
 - **Adjust the timezone** in `apps-script/src/appsscript.json` (`timeZone` field) if `America/New_York` isn't correct for you, then re-run `./bin/deploy.sh "Virtual Filing Cabinet"` to push the change.

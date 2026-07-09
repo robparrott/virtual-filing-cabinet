@@ -19,7 +19,8 @@ virtual-filing-cabinet/
 │   ├── deploy.sh                 # single entry point: Drive folders + Apps Script project, idempotent
 │   ├── undeploy.sh               # counterpart: tears down an instance, preserving unfiled/archived data
 │   ├── ci-test.sh                # deploy -> test -> undeploy an ephemeral instance, reports PASS/FAIL
-│   └── lib.sh                    # shared helpers (sourced by all three, not run directly)
+│   ├── logs.sh                   # pulls Apps Script execution logs for a deployed instance (clasp logs)
+│   └── lib.sh                    # shared helpers (sourced by deploy/undeploy/ci-test, not run directly)
 ├── apps-script/                 # chained, stateless pipeline (Milestone 2), managed via clasp
 │   ├── .clasp.json.template     # copy to .clasp.json (gitignored) after `clasp create`
 │   └── src/                     # clasp's rootDir — manifest lives here, not at the apps-script/ top level
@@ -45,6 +46,7 @@ virtual-filing-cabinet/
 ├── docs/
 │   ├── setup-checklist.md       # manual one-time setup
 │   ├── deploy-runbook.md        # how bin/deploy.sh works (Drive folders + Apps Script, one script)
+│   ├── gcp-automation-bootstrap.md  # deferred plan to fully automate Script Properties/triggers
 │   ├── backfill-runbook.md      # one-time legacy backfill via Claude Cowork
 │   └── testing-plan.md          # per-milestone manual verification scenarios
 └── test/

@@ -353,8 +353,8 @@ echo "  Wrote ${STATE_CONFIG#"${REPO_ROOT}"/}" >&2
 # ---------------------------------------------------------------------------
 cat >&2 <<EOF
 
-Done. Two manual steps remain — open the Apps Script editor (run 'clasp open'
-from apps-script/, or find the project at script.google.com):
+Done. Two manual steps remain — open the Apps Script editor (run
+'clasp open-script' from apps-script/, or find the project at script.google.com):
 
 1. Project Settings -> Script Properties -> add:
      INBOX_FOLDER_ID                  = ${INBOX_ID}

@@ -66,6 +66,20 @@ The one thing that isn't instance-scoped: anything hardcoded on the far side of 
 
 `bin/deploy.sh`'s final output tells you exactly what to paste and do for both.
 
+Fully automating both is possible but requires bringing your own OAuth client for `clasp run` (clasp's shared default client doesn't work for it) — see [docs/gcp-automation-bootstrap.md](gcp-automation-bootstrap.md) for the deferred plan; not done yet.
+
+## Pulling execution logs: `bin/logs.sh`
+
+`bin/deploy.sh` doesn't set this up automatically, but `bin/logs.sh <name>` gets `clasp logs` working with a smaller one-time cost than the full bootstrap above — no new OAuth client needed, just binding the instance's Apps Script project to *some* standard GCP project (with Cloud Logging enabled):
+
+```
+./bin/logs.sh "Virtual Filing Cabinet"                          # after already bound once
+./bin/logs.sh "Virtual Filing Cabinet" --project-number 123456789012  # first time, or to rebind
+./bin/logs.sh "Virtual Filing Cabinet" --watch                  # stream new entries
+```
+
+The one-time manual step (`bin/logs.sh`'s own usage text spells this out): open the Apps Script editor for the instance, Project Settings → Google Cloud Platform (GCP) Project → Change project → paste a standard GCP project's number. There's no API for this specific link — confirmed via direct inspection of `clasp`'s source, which itself just opens a browser and prompts a human for the same number. Once done, `--project-number` only needs to be passed once; it's persisted into `.deploy-state/<slug>/clasp.json` for future runs.
+
 ## The per-instance config file
 
 `.deploy-state/<slug>/config.yaml` (gitignored) is written/refreshed on every `deploy.sh` run:
